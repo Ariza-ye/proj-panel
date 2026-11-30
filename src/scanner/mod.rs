@@ -7,6 +7,7 @@ pub mod jetbrains;
 pub mod openchamber;
 pub mod opencode;
 pub mod paths;
+pub mod t3_code;
 pub mod vscode_family;
 pub mod workbuddy;
 pub mod zed;
@@ -50,6 +51,7 @@ impl ScannerRegistry {
                 Box::new(gemini::GeminiScanner),
                 Box::new(opencode::OpenCodeScanner),
                 Box::new(openchamber::OpenChamberScanner),
+                Box::new(t3_code::T3CodeScanner),
                 Box::new(herdr::HerdrScanner),
                 Box::new(workbuddy::WorkBuddyScanner::DOMESTIC),
                 Box::new(workbuddy::WorkBuddyScanner::INTERNATIONAL),

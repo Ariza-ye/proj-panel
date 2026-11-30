@@ -430,6 +430,7 @@ fn schedule_memory_trim(cx: &mut App) {
     .detach();
 }
 
+/// 从托盘在后台打开项目，成功后同步启动器偏好。
 fn launch_project_from_tray(path: PathBuf, launcher_kind: LauncherKind, cx: &mut App) {
     let detected = {
         let state = cx.global::<AppState>();
@@ -448,29 +449,37 @@ fn launch_project_from_tray(path: PathBuf, launcher_kind: LauncherKind, cx: &mut
         return;
     };
 
-    if let Err(err) = open_project_with(&launcher, &path) {
-        eprintln!(
-            "error: failed to open {} with {}: {err}",
-            path.display(),
-            launcher_kind.display_name()
-        );
-        return;
-    }
+    let project_path = path.clone();
+    let task = cx
+        .background_executor()
+        .spawn(async move { open_project_with(&launcher, &project_path) });
+    cx.spawn(async move |cx| {
+        if let Err(err) = task.await {
+            eprintln!(
+                "error: failed to open {} with {}: {err}",
+                path.display(),
+                launcher_kind.display_name()
+            );
+            return;
+        }
 
-    let main_window = {
-        let state = cx.global_mut::<AppState>();
-        state
-            .project_launcher_prefs
-            .insert(path.clone(), launcher_kind);
-        state.last_launcher = Some(launcher_kind);
-        state.main_window.clone()
-    };
-
-    if let Some((_, view)) = main_window {
-        view.update(cx, |panel, cx| {
-            panel.record_launcher_preference(path, launcher_kind, cx);
+        cx.update(|cx| {
+            let main_window = {
+                let state = cx.global_mut::<AppState>();
+                state
+                    .project_launcher_prefs
+                    .insert(path.clone(), launcher_kind);
+                state.last_launcher = Some(launcher_kind);
+                state.main_window.clone()
+            };
+            if let Some((_, view)) = main_window {
+                view.update(cx, |panel, cx| {
+                    panel.record_launcher_preference(path, launcher_kind, cx);
+                });
+            }
         });
-    }
+    })
+    .detach();
 }
 
 fn sync_open_popover(cx: &mut App) {

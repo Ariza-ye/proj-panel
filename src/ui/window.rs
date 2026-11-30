@@ -857,7 +857,7 @@ impl ProjectWindow {
         )
     }
 
-    /// Launches a project directory with the chosen external tool and records the selection.
+    /// 在后台打开项目，并在窗口中显示打开结果。
     fn launch_project(
         &mut self,
         launcher: &DetectedLauncher,
@@ -872,29 +872,31 @@ impl ProjectWindow {
         if let Some(cb) = &self.callbacks.on_launcher_used {
             cb(project_path.to_path_buf(), launcher.kind, cx);
         }
-        match open_project_with(launcher, project_path) {
-            Ok(()) => {
-                window.push_notification(
-                    Notification::success(tr_fmt!(
+        let launcher = launcher.clone();
+        let project_path = project_path.to_path_buf();
+        let project_name = project_name.to_owned();
+        let launcher_name = launcher.kind.display_name();
+        let task = cx
+            .background_executor()
+            .spawn(async move { open_project_with(&launcher, &project_path) });
+        window
+            .spawn(cx, async move |cx| {
+                let notification = match task.await {
+                    Ok(()) => Notification::success(tr_fmt!(
                         "已使用 {} 打开：{}",
                         "Opened with {}: {}",
-                        launcher.kind.display_name(),
+                        launcher_name,
                         project_name
                     )),
-                    cx,
-                );
-            }
-            Err(err) => {
-                window.push_notification(
-                    Notification::error(tr_fmt!(
+                    Err(err) => Notification::error(tr_fmt!(
                         "使用 {} 打开失败：{err}",
                         "Failed to open with {}: {err}",
-                        launcher.kind.display_name()
+                        launcher_name
                     )),
-                    cx,
-                );
-            }
-        }
+                };
+                let _ = cx.update(|window, cx| window.push_notification(notification, cx));
+            })
+            .detach();
         cx.notify();
     }
 

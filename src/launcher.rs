@@ -38,6 +38,7 @@ pub enum LauncherKind {
     ClaudeDesktop,
     OpenCodeApp,
     OpenChamberApp,
+    T3Code,
     WorkBuddy,
     WorkBuddyAi,
 
@@ -75,6 +76,7 @@ impl LauncherKind {
         Self::ClaudeDesktop,
         Self::OpenCodeApp,
         Self::OpenChamberApp,
+        Self::T3Code,
         Self::WorkBuddy,
         Self::WorkBuddyAi,
         Self::Ghostty,
@@ -110,6 +112,7 @@ impl LauncherKind {
             Self::ClaudeDesktop => "claude-desktop",
             Self::OpenCodeApp => "opencode-app",
             Self::OpenChamberApp => "openchamber-app",
+            Self::T3Code => "t3-code",
             Self::WorkBuddy => "workbuddy",
             Self::WorkBuddyAi => "workbuddy-ai",
             Self::Ghostty => "ghostty",
@@ -146,6 +149,7 @@ impl LauncherKind {
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
             Self::OpenChamberApp => "OpenChamber",
+            Self::T3Code => "T3 Code",
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Ghostty => "Ghostty",
@@ -195,6 +199,7 @@ impl LauncherKind {
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
             Self::OpenChamberApp => "Chamber",
+            Self::T3Code => "T3 Code",
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Ghostty => "Ghostty",
@@ -231,6 +236,7 @@ impl LauncherKind {
             | Self::ClaudeDesktop
             | Self::OpenCodeApp
             | Self::OpenChamberApp
+            | Self::T3Code
             | Self::WorkBuddy
             | Self::WorkBuddyAi => LauncherCategory::AiApp,
             Self::Ghostty
@@ -267,6 +273,7 @@ impl LauncherKind {
             Self::ClaudeDesktop => Some(AgentKind::ClaudeCode),
             Self::OpenCodeApp => Some(AgentKind::OpenCode),
             Self::OpenChamberApp => Some(AgentKind::OpenChamber),
+            Self::T3Code => Some(AgentKind::T3Code),
             Self::WorkBuddy => Some(AgentKind::WorkBuddy),
             Self::WorkBuddyAi => Some(AgentKind::WorkBuddyAi),
             Self::Ghostty
@@ -420,7 +427,7 @@ pub fn detect_installed_launchers() -> Vec<DetectedLauncher> {
     found
 }
 
-/// Launches the specified external tool targeting `project_dir`.
+/// 用指定工具打开项目目录，并校验 T3 Code 的打开请求是否成功。
 pub fn open_project_with(launcher: &DetectedLauncher, project_dir: &Path) -> std::io::Result<()> {
     match &launcher.strategy {
         #[cfg(target_os = "macos")]
@@ -521,7 +528,16 @@ pub fn open_project_with(launcher: &DetectedLauncher, project_dir: &Path) -> std
                     cmd.creation_flags(CREATE_NO_WINDOW);
                 }
             }
-            cmd.spawn()?;
+            if launcher.kind == LauncherKind::T3Code {
+                if !cmd.status()?.success() {
+                    return Err(std::io::Error::other(tr!(
+                        "请确认 T3 Code 桌面端已启动且支持 `t3 app`",
+                        "Make sure T3 Code desktop is running and supports `t3 app`"
+                    )));
+                }
+            } else {
+                cmd.spawn()?;
+            }
             Ok(())
         }
     }
@@ -764,6 +780,7 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::OpenChamberApp => {
             find_macos_app_exact(bundles, &["OpenChamber.app"]).map(LaunchStrategy::MacOpenApp)
         }
+        LauncherKind::T3Code => find_macos_cli_fallback(&["t3"]).map(t3_code_strategy),
         LauncherKind::WorkBuddy => find_macos_app_exact(bundles, &["WorkBuddy.app"])
             .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.tencent.workbuddy.mac"]))
             .map(LaunchStrategy::MacOpenApp),
@@ -827,6 +844,16 @@ fn find_in_path(names: &[&str]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// 使用 T3 Code 官方 CLI 将项目目录交给已运行的桌面端。
+fn t3_code_strategy(program: PathBuf) -> LaunchStrategy {
+    LaunchStrategy::CliCommand {
+        program,
+        args_before_dir: vec!["app".to_string()],
+        pass_dir_as_arg: true,
+        set_current_dir: false,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -945,6 +972,7 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         }
         LauncherKind::OpenCodeApp => simple_cli(&["OpenCode.exe"], Vec::new()),
         LauncherKind::OpenChamberApp => simple_cli(&["OpenChamber.exe"], Vec::new()),
+        LauncherKind::T3Code => find_in_path(&["t3.exe", "t3.cmd"]).map(t3_code_strategy),
         LauncherKind::WorkBuddy | LauncherKind::WorkBuddyAi => {
             let (name, executable) = match kind {
                 LauncherKind::WorkBuddyAi => ("WorkBuddyAI", "WorkBuddyAI.exe"),
@@ -1064,6 +1092,13 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         LauncherKind::ClaudeDesktop => simple_cli(&["claude-desktop"]),
         LauncherKind::OpenCodeApp => simple_cli(&["opencode-desktop"]),
         LauncherKind::OpenChamberApp => simple_cli(&["openchamber"]),
+        LauncherKind::T3Code => find_in_path(&["t3"])
+            .or_else(|| {
+                dirs::home_dir()
+                    .map(|home| home.join(".local/bin/t3"))
+                    .filter(|path| path.is_file())
+            })
+            .map(t3_code_strategy),
         LauncherKind::WorkBuddy => simple_cli(&["workbuddy"]),
         LauncherKind::WorkBuddyAi => simple_cli(&["workbuddy-ai"]),
         LauncherKind::Ghostty => {
