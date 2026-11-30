@@ -37,6 +37,7 @@ pub fn agent_color_name(agent: AgentKind) -> ColorName {
         AgentKind::OpenChamber => ColorName::Fuchsia,
         AgentKind::T3Code => ColorName::Purple,
         AgentKind::Herdr => ColorName::Sky,
+        AgentKind::Macterm => ColorName::Blue,
         AgentKind::WorkBuddy | AgentKind::WorkBuddyAi => ColorName::Teal,
         AgentKind::Zed => ColorName::Sky,
         AgentKind::Cursor => ColorName::Cyan,

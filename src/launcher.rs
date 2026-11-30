@@ -46,6 +46,7 @@ pub enum LauncherKind {
     Ghostty,
     Kitty,
     Herdr,
+    Macterm,
     ITerm2,
     WezTerm,
     Warp,
@@ -82,6 +83,7 @@ impl LauncherKind {
         Self::Ghostty,
         Self::Kitty,
         Self::Herdr,
+        Self::Macterm,
         Self::ITerm2,
         Self::WezTerm,
         Self::Warp,
@@ -118,6 +120,7 @@ impl LauncherKind {
             Self::Ghostty => "ghostty",
             Self::Kitty => "kitty",
             Self::Herdr => "herdr",
+            Self::Macterm => "macterm",
             Self::ITerm2 => "iterm2",
             Self::WezTerm => "wezterm",
             Self::Warp => "warp",
@@ -155,6 +158,7 @@ impl LauncherKind {
             Self::Ghostty => "Ghostty",
             Self::Kitty => "Kitty",
             Self::Herdr => "Herdr",
+            Self::Macterm => "Macterm",
             Self::ITerm2 => "iTerm2",
             Self::WezTerm => "WezTerm",
             Self::Warp => "Warp",
@@ -205,6 +209,7 @@ impl LauncherKind {
             Self::Ghostty => "Ghostty",
             Self::Kitty => "Kitty",
             Self::Herdr => "Herdr",
+            Self::Macterm => "Macterm",
             Self::ITerm2 => "iTerm2",
             Self::WezTerm => "WezTerm",
             Self::Warp => "Warp",
@@ -242,6 +247,7 @@ impl LauncherKind {
             Self::Ghostty
             | Self::Kitty
             | Self::Herdr
+            | Self::Macterm
             | Self::ITerm2
             | Self::WezTerm
             | Self::Warp
@@ -274,6 +280,7 @@ impl LauncherKind {
             Self::OpenCodeApp => Some(AgentKind::OpenCode),
             Self::OpenChamberApp => Some(AgentKind::OpenChamber),
             Self::T3Code => Some(AgentKind::T3Code),
+            Self::Macterm => Some(AgentKind::Macterm),
             Self::WorkBuddy => Some(AgentKind::WorkBuddy),
             Self::WorkBuddyAi => Some(AgentKind::WorkBuddyAi),
             Self::Ghostty
@@ -303,6 +310,10 @@ pub enum LaunchStrategy {
     /// macOS Herdr: uses `Herdr do space.new --folder <dir>` with `open -a` fallback.
     #[cfg(target_os = "macos")]
     MacHerdrApp(PathBuf),
+    /// macOS Macterm: selects an existing project or creates one via the bundled `macterm` CLI
+    /// to avoid duplicate projects from `open -a Macterm.app <dir>`.
+    #[cfg(target_os = "macos")]
+    MacMactermApp(PathBuf),
     /// Direct binary execution.
     CliCommand {
         program: PathBuf,
@@ -498,6 +509,13 @@ pub fn open_project_with(launcher: &DetectedLauncher, project_dir: &Path) -> std
                         .spawn();
                 }
             });
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        LaunchStrategy::MacMactermApp(app_path) => {
+            let app_path = app_path.clone();
+            let dir = project_dir.to_path_buf();
+            std::thread::spawn(move || open_in_macterm(&app_path, &dir));
             Ok(())
         }
         LaunchStrategy::CliCommand {
@@ -799,6 +817,9 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::Herdr => {
             find_macos_app_exact(bundles, &["Herdr.app"]).map(LaunchStrategy::MacHerdrApp)
         }
+        LauncherKind::Macterm => find_macos_app_exact(bundles, &["Macterm.app"])
+            .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.thdxg.macterm"]))
+            .map(LaunchStrategy::MacMactermApp),
         LauncherKind::ITerm2 => find_macos_app_exact(bundles, &["iTerm.app", "iTerm2.app"])
             .map(LaunchStrategy::MacOpenApp),
         LauncherKind::WezTerm => find_macos_app_exact(bundles, &["WezTerm.app"])
@@ -831,6 +852,158 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
             find_macos_app_exact(bundles, &["Terminal.app"]).map(LaunchStrategy::MacOpenApp)
         }
     }
+}
+
+/// Selects an existing Macterm project matching `project_dir` or creates one without creating
+/// duplicate sidebar entries on repeated opens.
+#[cfg(target_os = "macos")]
+fn open_in_macterm(app_path: &Path, project_dir: &Path) {
+    use std::time::Duration;
+
+    use crate::scanner::macterm::{find_project_id_in_dir, macterm_app_support_dir};
+    use crate::scanner::paths::{dedup_key, normalize_path};
+
+    let cli_bin = {
+        let bundled = app_path.join("Contents/Resources/bin/macterm");
+        if bundled.is_file() {
+            Some(bundled)
+        } else {
+            find_macos_cli_fallback(&["macterm"])
+        }
+    };
+    let app_support = macterm_app_support_dir();
+    let socket_path = app_support.as_ref().map(|d| d.join("control.sock"));
+    let target_key = dedup_key(&normalize_path(project_dir));
+
+    let run_cli_status = |bin: &Path, args: &[&std::ffi::OsStr]| -> bool {
+        let mut cmd = Command::new(bin);
+        cmd.args(args);
+        if let Some(sock) = &socket_path {
+            cmd.arg("--socket").arg(sock);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+
+    if let Some(bin) = &cli_bin {
+        let mut list_cmd = Command::new(bin);
+        list_cmd.args(["project", "list", "--json"]);
+        if let Some(sock) = &socket_path {
+            list_cmd.arg("--socket").arg(sock);
+        }
+        if let Ok(output) = list_cmd
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let handled = if let Some(existing_id) =
+                find_macterm_cli_project_id(&output.stdout, &target_key)
+            {
+                run_cli_status(
+                    bin,
+                    &[
+                        std::ffi::OsStr::new("project"),
+                        std::ffi::OsStr::new("select"),
+                        std::ffi::OsStr::new(&existing_id),
+                    ],
+                )
+            } else {
+                run_cli_status(
+                    bin,
+                    &[
+                        std::ffi::OsStr::new("project"),
+                        std::ffi::OsStr::new("create"),
+                        project_dir.as_os_str(),
+                        std::ffi::OsStr::new("--select"),
+                    ],
+                )
+            };
+
+            if handled {
+                let _ = Command::new("open")
+                    .arg("-a")
+                    .arg(app_path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                return;
+            }
+        }
+    }
+
+    // Macterm is not running yet. Avoid passing `project_dir` to `open -a` when the project
+    // already exists in `projects.json`, because `application(_:open:)` always creates a new row.
+    if let Some(existing_id) = app_support
+        .as_deref()
+        .and_then(|dir| find_project_id_in_dir(dir, project_dir))
+    {
+        let _ = Command::new("open")
+            .arg("-a")
+            .arg(app_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Some(bin) = &cli_bin {
+            for _ in 0..25 {
+                std::thread::sleep(Duration::from_millis(200));
+                if run_cli_status(
+                    bin,
+                    &[
+                        std::ffi::OsStr::new("project"),
+                        std::ffi::OsStr::new("select"),
+                        std::ffi::OsStr::new(&existing_id),
+                    ],
+                ) {
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    let _ = Command::new("open")
+        .arg("-a")
+        .arg(app_path)
+        .arg(project_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Extracts the project UUID matching `target_key` from `macterm project list --json` output.
+#[cfg(target_os = "macos")]
+fn find_macterm_cli_project_id(stdout: &[u8], target_key: &str) -> Option<String> {
+    use crate::scanner::macterm::parse_local_project_path;
+    use crate::scanner::paths::dedup_key;
+
+    let root: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let projects = root["projects"].as_array()?;
+    for project in projects {
+        let Some(id) = project["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(raw_path) = project["path"].as_str() else {
+            continue;
+        };
+        let Some(path) = parse_local_project_path(raw_path) else {
+            continue;
+        };
+        if dedup_key(&path) == target_key {
+            return Some(id.to_string());
+        }
+    }
+    None
 }
 
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
@@ -1010,7 +1183,7 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
                 set_current_dir: true,
             })
         }
-        LauncherKind::ITerm2 => None,
+        LauncherKind::Macterm | LauncherKind::ITerm2 => None,
         LauncherKind::WezTerm => find_in_path(&["wezterm-gui.exe", "wezterm.exe"]).map(|program| {
             LaunchStrategy::CliCommand {
                 program,
@@ -1123,7 +1296,7 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
                 set_current_dir: true,
             })
         }
-        LauncherKind::ITerm2 => None,
+        LauncherKind::Macterm | LauncherKind::ITerm2 => None,
         LauncherKind::WezTerm => {
             find_in_path(&["wezterm"]).map(|program| LaunchStrategy::CliCommand {
                 program,
@@ -1330,5 +1503,46 @@ mod tests {
             Some(LaunchStrategy::MacOpenApp(path)) => assert_eq!(path, codex_renamed_app),
             other => panic!("expected MacOpenApp for renamed Codex bundle, got {other:?}"),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detects_macterm_app_by_name_and_bundle_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let renamed = tmp.path().join("MyMacterm.app");
+        std::fs::create_dir_all(renamed.join("Contents")).unwrap();
+        std::fs::write(
+            renamed.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.thdxg.macterm</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+
+        let bundles = vec![AppBundleEntry {
+            name_lower: "mymacterm.app".to_string(),
+            path: renamed.clone(),
+        }];
+
+        let strategy = detect_macos_launcher(LauncherKind::Macterm, &bundles);
+        assert_eq!(strategy, Some(LaunchStrategy::MacMactermApp(renamed)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn matches_macterm_cli_project_list_by_normalized_path() {
+        let payload = br#"{
+            "projects": [
+                { "id": "REMOTE-1", "path": "devbox:/srv/app" },
+                { "id": "PROJ-1", "path": "/Users/demo/work/projPanel/" }
+            ]
+        }"#;
+        let target_key = crate::scanner::paths::dedup_key(Path::new("/Users/demo/work/projPanel"));
+        assert_eq!(
+            find_macterm_cli_project_id(payload, &target_key).as_deref(),
+            Some("PROJ-1")
+        );
     }
 }

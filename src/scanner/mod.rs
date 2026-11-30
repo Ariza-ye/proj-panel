@@ -4,6 +4,7 @@ pub mod codex;
 pub mod gemini;
 pub mod herdr;
 pub mod jetbrains;
+pub mod macterm;
 pub mod openchamber;
 pub mod opencode;
 pub mod paths;
@@ -53,6 +54,7 @@ impl ScannerRegistry {
                 Box::new(openchamber::OpenChamberScanner),
                 Box::new(t3_code::T3CodeScanner),
                 Box::new(herdr::HerdrScanner),
+                Box::new(macterm::MactermScanner),
                 Box::new(workbuddy::WorkBuddyScanner::DOMESTIC),
                 Box::new(workbuddy::WorkBuddyScanner::INTERNATIONAL),
                 Box::new(zed::ZedScanner),

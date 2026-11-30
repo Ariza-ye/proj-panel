@@ -49,6 +49,10 @@ const AGENT_ICON_ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/agents/herdr.svg"),
     ),
     (
+        "icons/agents/macterm.svg",
+        include_bytes!("../../assets/icons/agents/macterm.svg"),
+    ),
+    (
         "icons/agents/workbuddy.svg",
         include_bytes!("../../assets/icons/agents/workbuddy.svg"),
     ),
@@ -172,6 +176,7 @@ impl AgentIcon {
             AgentKind::OpenChamber => "icons/agents/openchamber.svg",
             AgentKind::T3Code => "icons/agents/t3-code.svg",
             AgentKind::Herdr => "icons/agents/herdr.svg",
+            AgentKind::Macterm => "icons/agents/macterm.svg",
             AgentKind::WorkBuddy | AgentKind::WorkBuddyAi => "icons/agents/workbuddy.svg",
             AgentKind::Zed => "icons/agents/zed.svg",
             AgentKind::Cursor => "icons/agents/cursor.svg",

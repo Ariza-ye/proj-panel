@@ -23,6 +23,7 @@ ProjPanel is a cross-platform desktop workspace and system tray utility built wi
 | OpenChamber | `~/.config/openchamber/settings.json`, `projects/*.json`, `sessions-directories.json`, `message-search.sqlite` (read-only SQLite) |
 | T3 Code | Saved projects and thread metadata in `~/.t3/userdata/statev2.sqlite` or legacy `state.sqlite` (read-only SQLite). Uses `T3CODE_HOME` when set. **Open In** requires the `t3` command and a running T3 Code desktop app. |
 | Herdr | Saved TUI workspaces in `herdr/session.json` and `herdr/sessions/*/session.json` under the config directory, and desktop workspaces in `herdr-core/*/docs.json` under the state directory (read-only) |
+| Macterm | Saved local projects and workspace pane metadata in `~/Library/Application Support/Macterm/projects.json` and `workspaces_v3.json` on macOS (read-only) |
 | WorkBuddy / WorkBuddy AI | Registered workspaces and session metadata in `~/.workbuddy/workbuddy.db` and `~/.workbuddy-ai/workbuddy.db` (read-only SQLite) |
 | Zed | The `workspaces` table in `Zed/db/0-stable/db.sqlite` and equivalent databases for other release channels (read-only SQLite) |
 | Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity | `User/workspaceStorage/*/workspace.json` for each editor |

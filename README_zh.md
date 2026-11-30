@@ -23,6 +23,7 @@
 | OpenChamber | `~/.config/openchamber/settings.json`、`projects/*.json`、`sessions-directories.json`、`message-search.sqlite`（只读 SQLite） |
 | T3 Code | `~/.t3/userdata/statev2.sqlite` 或旧版 `state.sqlite` 中保存的项目和会话元数据（只读 SQLite）。支持 `T3CODE_HOME`。**打开方式**需要可用的 `t3` 命令及已启动的 T3 Code 桌面端。 |
 | Herdr | 配置目录中 `herdr/session.json`、`herdr/sessions/*/session.json` 保存的终端版工作区，以及状态目录中 `herdr-core/*/docs.json` 保存的桌面版工作区（只读） |
+| Macterm | macOS 下 `~/Library/Application Support/Macterm/projects.json` 与 `workspaces_v3.json` 中保存的本地项目及窗格元数据（只读） |
 | WorkBuddy / WorkBuddy AI | `~/.workbuddy/workbuddy.db`、`~/.workbuddy-ai/workbuddy.db` 中已保存的工作区及会话元数据（只读 SQLite） |
 | Zed | `Zed/db/0-stable/db.sqlite` 等通道 `workspaces` 表（只读 SQLite） |
 | Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity | 各应用 `User/workspaceStorage/*/workspace.json` |
