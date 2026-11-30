@@ -11,6 +11,7 @@ pub enum AgentKind {
     GeminiCli,
     OpenCode,
     OpenChamber,
+    Herdr,
     WorkBuddy,
     WorkBuddyAi,
     Zed,
@@ -35,12 +36,13 @@ pub enum AgentKind {
 
 impl AgentKind {
     /// Every supported agent in display order.
-    pub const ALL: [AgentKind; 25] = [
+    pub const ALL: [AgentKind; 26] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::GeminiCli,
         Self::OpenCode,
         Self::OpenChamber,
+        Self::Herdr,
         Self::WorkBuddy,
         Self::WorkBuddyAi,
         Self::Zed,
@@ -71,6 +73,7 @@ impl AgentKind {
             Self::GeminiCli => "gemini_cli",
             Self::OpenCode => "opencode",
             Self::OpenChamber => "openchamber",
+            Self::Herdr => "herdr",
             Self::WorkBuddy => "workbuddy",
             Self::WorkBuddyAi => "workbuddy_ai",
             Self::Zed => "zed",
@@ -102,6 +105,7 @@ impl AgentKind {
             Self::GeminiCli => "Gemini CLI",
             Self::OpenCode => "OpenCode",
             Self::OpenChamber => "OpenChamber",
+            Self::Herdr => "Herdr",
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Zed => "Zed",
@@ -133,6 +137,7 @@ impl AgentKind {
             Self::GeminiCli => "Gemini",
             Self::OpenCode => "OpenCode",
             Self::OpenChamber => "OpenChamber",
+            Self::Herdr => "Herdr",
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Zed => "Zed",

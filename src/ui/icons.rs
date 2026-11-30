@@ -41,6 +41,10 @@ const AGENT_ICON_ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/agents/openchamber.svg"),
     ),
     (
+        "icons/agents/herdr.svg",
+        include_bytes!("../../assets/icons/agents/herdr.svg"),
+    ),
+    (
         "icons/agents/workbuddy.svg",
         include_bytes!("../../assets/icons/agents/workbuddy.svg"),
     ),
@@ -154,6 +158,7 @@ impl AssetSource for AppAssets {
 pub struct AgentIcon(pub AgentKind);
 
 impl AgentIcon {
+    /// 返回各来源在界面中使用的图标路径。
     pub const fn asset_path(agent: AgentKind) -> &'static str {
         match agent {
             AgentKind::ClaudeCode => "icons/agents/claude-code.svg",
@@ -161,6 +166,7 @@ impl AgentIcon {
             AgentKind::GeminiCli => "icons/agents/gemini-cli.svg",
             AgentKind::OpenCode => "icons/agents/opencode.svg",
             AgentKind::OpenChamber => "icons/agents/openchamber.svg",
+            AgentKind::Herdr => "icons/agents/herdr.svg",
             AgentKind::WorkBuddy | AgentKind::WorkBuddyAi => "icons/agents/workbuddy.svg",
             AgentKind::Zed => "icons/agents/zed.svg",
             AgentKind::Cursor => "icons/agents/cursor.svg",
@@ -195,8 +201,11 @@ pub fn agent_icon(agent: AgentKind, cx: &App) -> Icon {
     Icon::new(AgentIcon(agent)).text_color(agent_accent(agent, cx))
 }
 
-/// Builds an [`Icon`] for an external launcher, reusing linked AI agent brand icons when available.
+/// 取得打开菜单的图标，优先使用工具的专属图标。
 pub fn launcher_icon(kind: LauncherKind, cx: &App) -> Icon {
+    if kind == LauncherKind::Herdr {
+        return agent_icon(AgentKind::Herdr, cx);
+    }
     match kind.linked_agent() {
         Some(agent) => agent_icon(agent, cx),
         None => Icon::new(IconName::SquareTerminal),

@@ -2,6 +2,7 @@ pub mod claude_code;
 pub mod cline_roo;
 pub mod codex;
 pub mod gemini;
+pub mod herdr;
 pub mod jetbrains;
 pub mod openchamber;
 pub mod opencode;
@@ -49,6 +50,7 @@ impl ScannerRegistry {
                 Box::new(gemini::GeminiScanner),
                 Box::new(opencode::OpenCodeScanner),
                 Box::new(openchamber::OpenChamberScanner),
+                Box::new(herdr::HerdrScanner),
                 Box::new(workbuddy::WorkBuddyScanner::DOMESTIC),
                 Box::new(workbuddy::WorkBuddyScanner::INTERNATIONAL),
                 Box::new(zed::ZedScanner),
