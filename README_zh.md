@@ -31,11 +31,29 @@
 
 所有扫描器结果按归一化路径自动去重合并，保留各 Agent 的会话数、数据来源与最近活跃时间。
 
+### Herdr 桌面版 Spaces
+
+Space 用来组织同一台机器上的标签页和终端窗格，不绑定固定目录。同一个 Space 里的窗格可以在不同目录工作，同一个目录也可以在多个 Space 中打开。未手动命名的 Space 会跟随第一个终端当前所在的仓库或目录命名，新标签页默认从当前聚焦窗格的工作目录启动。
+
+ProjPanel 优先使用所有终端窗格一致的已保存工作目录，否则使用 Space 保存的 `folder`。参见 [Herdr 官方说明](https://github.com/herdrdev/herdr-app/blob/master/defaults/AGENTS.md#the-model-spaces-tabs-terminals)。
+
 ## 界面特性
 
 - **标准桌面窗口**：带自定义 `TitleBar`、可折叠左侧 `Sidebar`、主内容区、右侧项目详情面板与底部 `StatusBar`，支持拖动、调整尺寸、最小化及亮/暗主题切换。
 - **GPUI Kit 组件体系**：全面采用 `TitleBar`、`Sidebar`、`Input`、`TabBar`、`Button`、`Tag`、`Switch`、`Progress`、`GroupBox`、`Empty`、`StatusBar`、`Notification` 与 `ScrollableElement`。
 - **托盘常驻与 GPUI 弹出面板**：关闭主窗口后自动驻留系统状态栏，左键点击状态栏图标弹出 GPUI 绘制的快捷项目列表（支持即时搜索、AI Agent 筛选与多工具一键打开），失去焦点后自动销毁弹窗并主动回收进程内存；右键可快速打开主窗口、重新扫描或退出。
+
+## macOS 安装
+
+macOS 发布包使用临时签名（ad-hoc），没有 Apple Developer ID 签名，也未经过 Apple 公证。首次打开时，Gatekeeper 可能拦截 ProjPanel，或提示「应用已损坏」。请仅在确认应用来自本项目的官方 Releases 页面且信任下载内容后操作。
+
+1. 打开 `.dmg`，将 `ProjPanel.app` 拖入 `/Applications`，然后从访达尝试打开。
+2. 若被拦截，进入 **系统设置 → 隐私与安全性**，如有 **仍要打开** 按钮，点击并确认。参见 [Apple 支持](https://support.apple.com/zh-cn/102445)。
+3. 如果仍提示「应用已损坏」，或没有显示 **仍要打开**，在终端移除 `ProjPanel.app` 的隔离属性，再重新打开应用。
+
+   ```bash
+   sudo xattr -r -d com.apple.quarantine /Applications/ProjPanel.app
+   ```
 
 ## 运行方式
 

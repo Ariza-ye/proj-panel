@@ -31,11 +31,29 @@ ProjPanel is a cross-platform desktop workspace and system tray utility built wi
 
 ProjPanel merges entries with the same normalized project path and keeps each agent's session count, data source, and last activity time.
 
+### Herdr Desktop Spaces
+
+A Space groups tabs and terminal panes on one machine. It has no fixed directory. Panes in the same Space can work in different directories, and multiple Spaces can use the same directory. An unnamed Space takes its name from the first terminal's current repository or directory. New tabs default to the focused pane's working directory.
+
+ProjPanel uses the panes' saved working directory when they all agree and falls back to the Space's saved `folder` otherwise. [Herdr documentation](https://github.com/herdrdev/herdr-app/blob/master/defaults/AGENTS.md#the-model-spaces-tabs-terminals)
+
 ## Interface Features
 
 - **Desktop window.** Move, resize, or minimize the window and switch between light and dark themes. The window has a custom title bar, a collapsible left sidebar, a main content area, a project details panel on the right, and a status bar at the bottom.
 - **GPUI Kit components.** The interface uses `TitleBar`, `Sidebar`, `Input`, `TabBar`, `Button`, `Tag`, `Switch`, `Progress`, `GroupBox`, `Empty`, `StatusBar`, `Notification`, and `ScrollableElement`.
 - **System tray and GPUI popover.** After you close the main window, the app stays in the system tray. Left-click the tray icon to search or filter projects by AI agent and open them in your tools with one click. The app destroys the popover and reclaims memory when it loses focus. Right-click the tray icon to reopen the main window, rescan, or quit.
+
+## Installing on macOS
+
+The macOS release uses an ad-hoc signature and lacks an Apple Developer ID signature and notarization. On first launch, Gatekeeper may block ProjPanel or report that it is damaged. Follow these steps only if you downloaded the app from this project's official Releases page and trust the download.
+
+1. Open the `.dmg`, drag `ProjPanel.app` to `/Applications`, and try opening it from Finder.
+2. If macOS blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway** if available. Confirm when prompted. [Apple Support](https://support.apple.com/en-us/102445)
+3. If macOS still reports that the app is damaged or **Open Anyway** is unavailable, remove the quarantine attribute from `ProjPanel.app` and reopen it.
+
+   ```bash
+   sudo xattr -r -d com.apple.quarantine /Applications/ProjPanel.app
+   ```
 
 ## Usage
 
