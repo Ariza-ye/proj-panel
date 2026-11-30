@@ -21,6 +21,7 @@
 | Gemini CLI | `~/.gemini/projects.json`、`~/.gemini/trustedFolders.json` |
 | OpenCode | `opencode.db`（只读 SQLite）、`storage/project/*.json` |
 | OpenChamber | `~/.config/openchamber/settings.json`、`projects/*.json`、`sessions-directories.json`、`message-search.sqlite`（只读 SQLite） |
+| WorkBuddy / WorkBuddy AI | `~/.workbuddy/workbuddy.db`、`~/.workbuddy-ai/workbuddy.db` 中已保存的工作区及会话元数据（只读 SQLite） |
 | Zed | `Zed/db/0-stable/db.sqlite` 等通道 `workspaces` 表（只读 SQLite） |
 | Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity | 各应用 `User/workspaceStorage/*/workspace.json` |
 | Cline / Roo Code | VS Code 系 `User/globalStorage/*/state/taskHistory.json` |

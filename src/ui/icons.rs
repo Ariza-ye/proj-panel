@@ -41,6 +41,10 @@ const AGENT_ICON_ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/agents/openchamber.svg"),
     ),
     (
+        "icons/agents/workbuddy.svg",
+        include_bytes!("../../assets/icons/agents/workbuddy.svg"),
+    ),
+    (
         "icons/agents/zed.svg",
         include_bytes!("../../assets/icons/agents/zed.svg"),
     ),
@@ -157,6 +161,7 @@ impl AgentIcon {
             AgentKind::GeminiCli => "icons/agents/gemini-cli.svg",
             AgentKind::OpenCode => "icons/agents/opencode.svg",
             AgentKind::OpenChamber => "icons/agents/openchamber.svg",
+            AgentKind::WorkBuddy | AgentKind::WorkBuddyAi => "icons/agents/workbuddy.svg",
             AgentKind::Zed => "icons/agents/zed.svg",
             AgentKind::Cursor => "icons/agents/cursor.svg",
             AgentKind::Windsurf => "icons/agents/windsurf.svg",
@@ -228,32 +233,6 @@ pub fn render_app_brand_icon(is_dark: bool) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    const ALL_AGENTS: [AgentKind; 23] = [
-        AgentKind::ClaudeCode,
-        AgentKind::Codex,
-        AgentKind::GeminiCli,
-        AgentKind::OpenCode,
-        AgentKind::OpenChamber,
-        AgentKind::Zed,
-        AgentKind::Cursor,
-        AgentKind::Windsurf,
-        AgentKind::VsCode,
-        AgentKind::Trae,
-        AgentKind::Kiro,
-        AgentKind::Antigravity,
-        AgentKind::Cline,
-        AgentKind::RooCode,
-        AgentKind::IntelliJIdea,
-        AgentKind::PyCharm,
-        AgentKind::WebStorm,
-        AgentKind::GoLand,
-        AgentKind::CLion,
-        AgentKind::PhpStorm,
-        AgentKind::Rider,
-        AgentKind::RustRover,
-        AgentKind::RubyMine,
-    ];
-
     #[test]
     fn all_agent_icons_are_embedded_and_rasterizable_by_gpui() {
         use gpui_kit::{DevicePixels, Size, SvgRenderer, SvgSize};
@@ -262,7 +241,7 @@ mod tests {
         let renderer = SvgRenderer::new(Arc::new(AppAssets));
         let target_size = SvgSize::Size(Size::new(DevicePixels(32), DevicePixels(32)));
 
-        for agent in ALL_AGENTS {
+        for agent in AgentKind::ALL {
             let path = AgentIcon::asset_path(agent);
             let data = AppAssets
                 .load(path)

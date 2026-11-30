@@ -21,6 +21,7 @@ ProjPanel is a cross-platform desktop workspace and system tray utility built wi
 | Gemini CLI | `~/.gemini/projects.json`, `~/.gemini/trustedFolders.json` |
 | OpenCode | `opencode.db` (read-only SQLite), `storage/project/*.json` |
 | OpenChamber | `~/.config/openchamber/settings.json`, `projects/*.json`, `sessions-directories.json`, `message-search.sqlite` (read-only SQLite) |
+| WorkBuddy / WorkBuddy AI | Registered workspaces and session metadata in `~/.workbuddy/workbuddy.db` and `~/.workbuddy-ai/workbuddy.db` (read-only SQLite) |
 | Zed | The `workspaces` table in `Zed/db/0-stable/db.sqlite` and equivalent databases for other release channels (read-only SQLite) |
 | Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity | `User/workspaceStorage/*/workspace.json` for each editor |
 | Cline / Roo Code | `User/globalStorage/*/state/taskHistory.json` in VS Code-based editors |

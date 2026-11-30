@@ -7,6 +7,7 @@ pub mod openchamber;
 pub mod opencode;
 pub mod paths;
 pub mod vscode_family;
+pub mod workbuddy;
 pub mod zed;
 
 use std::collections::HashMap;
@@ -48,6 +49,8 @@ impl ScannerRegistry {
                 Box::new(gemini::GeminiScanner),
                 Box::new(opencode::OpenCodeScanner),
                 Box::new(openchamber::OpenChamberScanner),
+                Box::new(workbuddy::WorkBuddyScanner::DOMESTIC),
+                Box::new(workbuddy::WorkBuddyScanner::INTERNATIONAL),
                 Box::new(zed::ZedScanner),
                 Box::new(vscode_family::VsCodeFamilyScanner::cursor()),
                 Box::new(vscode_family::VsCodeFamilyScanner::windsurf()),

@@ -38,6 +38,8 @@ pub enum LauncherKind {
     ClaudeDesktop,
     OpenCodeApp,
     OpenChamberApp,
+    WorkBuddy,
+    WorkBuddyAi,
 
     // Terminal emulators
     Ghostty,
@@ -73,6 +75,8 @@ impl LauncherKind {
         Self::ClaudeDesktop,
         Self::OpenCodeApp,
         Self::OpenChamberApp,
+        Self::WorkBuddy,
+        Self::WorkBuddyAi,
         Self::Ghostty,
         Self::Kitty,
         Self::Herdr,
@@ -106,6 +110,8 @@ impl LauncherKind {
             Self::ClaudeDesktop => "claude-desktop",
             Self::OpenCodeApp => "opencode-app",
             Self::OpenChamberApp => "openchamber-app",
+            Self::WorkBuddy => "workbuddy",
+            Self::WorkBuddyAi => "workbuddy-ai",
             Self::Ghostty => "ghostty",
             Self::Kitty => "kitty",
             Self::Herdr => "herdr",
@@ -140,6 +146,8 @@ impl LauncherKind {
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
             Self::OpenChamberApp => "OpenChamber",
+            Self::WorkBuddy => "WorkBuddy",
+            Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Ghostty => "Ghostty",
             Self::Kitty => "Kitty",
             Self::Herdr => "Herdr",
@@ -187,6 +195,8 @@ impl LauncherKind {
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
             Self::OpenChamberApp => "Chamber",
+            Self::WorkBuddy => "WorkBuddy",
+            Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Ghostty => "Ghostty",
             Self::Kitty => "Kitty",
             Self::Herdr => "Herdr",
@@ -220,7 +230,9 @@ impl LauncherKind {
             | Self::CodexApp
             | Self::ClaudeDesktop
             | Self::OpenCodeApp
-            | Self::OpenChamberApp => LauncherCategory::AiApp,
+            | Self::OpenChamberApp
+            | Self::WorkBuddy
+            | Self::WorkBuddyAi => LauncherCategory::AiApp,
             Self::Ghostty
             | Self::Kitty
             | Self::Herdr
@@ -255,6 +267,8 @@ impl LauncherKind {
             Self::ClaudeDesktop => Some(AgentKind::ClaudeCode),
             Self::OpenCodeApp => Some(AgentKind::OpenCode),
             Self::OpenChamberApp => Some(AgentKind::OpenChamber),
+            Self::WorkBuddy => Some(AgentKind::WorkBuddy),
+            Self::WorkBuddyAi => Some(AgentKind::WorkBuddyAi),
             Self::Ghostty
             | Self::Kitty
             | Self::Herdr
@@ -750,6 +764,12 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::OpenChamberApp => {
             find_macos_app_exact(bundles, &["OpenChamber.app"]).map(LaunchStrategy::MacOpenApp)
         }
+        LauncherKind::WorkBuddy => find_macos_app_exact(bundles, &["WorkBuddy.app"])
+            .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.tencent.workbuddy.mac"]))
+            .map(LaunchStrategy::MacOpenApp),
+        LauncherKind::WorkBuddyAi => find_macos_app_exact(bundles, &["WorkBuddy AI.app"])
+            .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.workbuddy.workbuddy-ai"]))
+            .map(LaunchStrategy::MacOpenApp),
         LauncherKind::Ghostty => {
             find_macos_app_exact(bundles, &["Ghostty.app"]).map(LaunchStrategy::MacOpenApp)
         }
@@ -925,6 +945,19 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         }
         LauncherKind::OpenCodeApp => simple_cli(&["OpenCode.exe"], Vec::new()),
         LauncherKind::OpenChamberApp => simple_cli(&["OpenChamber.exe"], Vec::new()),
+        LauncherKind::WorkBuddy | LauncherKind::WorkBuddyAi => {
+            let (name, executable) = match kind {
+                LauncherKind::WorkBuddyAi => ("WorkBuddyAI", "WorkBuddyAI.exe"),
+                _ => ("WorkBuddy", "WorkBuddy.exe"),
+            };
+            let user_programs = local_app_data.as_ref().map(|dir| dir.join("Programs"));
+            let extra = user_programs
+                .iter()
+                .chain(program_files.iter())
+                .map(|dir| dir.join(name).join(executable))
+                .collect();
+            simple_cli(&[executable], extra)
+        }
         LauncherKind::Ghostty => {
             find_in_path(&["ghostty.exe"]).map(|program| LaunchStrategy::CliCommand {
                 program,
@@ -1031,6 +1064,8 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         LauncherKind::ClaudeDesktop => simple_cli(&["claude-desktop"]),
         LauncherKind::OpenCodeApp => simple_cli(&["opencode-desktop"]),
         LauncherKind::OpenChamberApp => simple_cli(&["openchamber"]),
+        LauncherKind::WorkBuddy => simple_cli(&["workbuddy"]),
+        LauncherKind::WorkBuddyAi => simple_cli(&["workbuddy-ai"]),
         LauncherKind::Ghostty => {
             find_in_path(&["ghostty"]).map(|program| LaunchStrategy::CliCommand {
                 program,
