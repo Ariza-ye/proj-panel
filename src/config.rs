@@ -31,8 +31,37 @@ impl ThemeAppearance {
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 }
 
+/// 自动更新检测频率。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateCheckFrequency {
+    OnStartup,
+    #[default]
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl UpdateCheckFrequency {
+    pub const ALL: [Self; 4] = [Self::OnStartup, Self::Daily, Self::Weekly, Self::Monthly];
+
+    /// 返回该频率对应的检测间隔秒数，`OnStartup` 返回 `None` 表示仅在启动时触发。
+    pub const fn interval_secs(self) -> Option<i64> {
+        match self {
+            Self::OnStartup => None,
+            Self::Daily => Some(24 * 60 * 60),
+            Self::Weekly => Some(7 * 24 * 60 * 60),
+            Self::Monthly => Some(30 * 24 * 60 * 60),
+        }
+    }
+}
+
+const fn default_auto_check_updates() -> bool {
+    true
+}
+
 /// Persistent user configuration for ProjPanel.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Custom project display names keyed by normalized deduplication path key.
     #[serde(default)]
@@ -61,6 +90,34 @@ pub struct AppConfig {
     /// 外观模式（跟随系统、浅色或深色）。
     #[serde(default)]
     pub theme_appearance: ThemeAppearance,
+    /// 是否启用自动更新检测。
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
+    /// 自动更新检测频率。
+    #[serde(default)]
+    pub update_check_frequency: UpdateCheckFrequency,
+    /// 上次成功检测更新的 Unix 时间戳（秒）。
+    #[serde(default)]
+    pub last_update_check_at: Option<i64>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            custom_names: HashMap::new(),
+            disabled_agents: Vec::new(),
+            hidden_projects: HashMap::new(),
+            language: Language::default(),
+            ui_font_size: None,
+            ui_font_family: None,
+            hide_dock_icon: false,
+            theme_name: None,
+            theme_appearance: ThemeAppearance::default(),
+            auto_check_updates: default_auto_check_updates(),
+            update_check_frequency: UpdateCheckFrequency::default(),
+            last_update_check_at: None,
+        }
+    }
 }
 
 impl AppConfig {
@@ -70,6 +127,19 @@ impl AppConfig {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DEFAULT_THEME_ID)
+    }
+
+    /// 判断当前时刻是否应当执行自动更新检测。
+    pub fn should_auto_check_updates(&self, now_ts: i64, is_startup: bool) -> bool {
+        if !self.auto_check_updates {
+            return false;
+        }
+        match self.update_check_frequency.interval_secs() {
+            None => is_startup,
+            Some(interval) => self
+                .last_update_check_at
+                .is_none_or(|last| now_ts.saturating_sub(last) >= interval),
+        }
     }
 
     /// 读取界面基准字号，并限制在支持的范围内。
@@ -306,5 +376,34 @@ mod tests {
         let loaded = AppConfig::load_from(&cfg_path);
         assert_eq!(loaded.effective_theme_id(), "ayu");
         assert_eq!(loaded.theme_appearance, ThemeAppearance::Dark);
+    }
+
+    #[test]
+    fn persists_update_settings_and_evaluates_schedule() {
+        let tmp = tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.json");
+
+        let mut cfg = AppConfig::default();
+        assert!(cfg.auto_check_updates);
+        assert_eq!(cfg.update_check_frequency, UpdateCheckFrequency::Daily);
+        assert!(cfg.should_auto_check_updates(1_700_000_000, true));
+
+        cfg.last_update_check_at = Some(1_700_000_000);
+        assert!(!cfg.should_auto_check_updates(1_700_000_000 + 3600, true));
+        assert!(cfg.should_auto_check_updates(1_700_000_000 + 86_400, false));
+
+        cfg.update_check_frequency = UpdateCheckFrequency::OnStartup;
+        assert!(cfg.should_auto_check_updates(1_700_000_000 + 10, true));
+        assert!(!cfg.should_auto_check_updates(1_700_000_000 + 100_000, false));
+
+        cfg.auto_check_updates = false;
+        cfg.update_check_frequency = UpdateCheckFrequency::Weekly;
+        assert!(!cfg.should_auto_check_updates(1_700_000_000 + 999_999, true));
+
+        cfg.save_to(&cfg_path).unwrap();
+        let loaded = AppConfig::load_from(&cfg_path);
+        assert!(!loaded.auto_check_updates);
+        assert_eq!(loaded.update_check_frequency, UpdateCheckFrequency::Weekly);
+        assert_eq!(loaded.last_update_check_at, Some(1_700_000_000));
     }
 }

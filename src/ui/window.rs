@@ -38,7 +38,7 @@ use gpui_kit::{
 use crate::app_icon::apply_dock_visibility;
 use crate::config::{
     AppConfig, DEFAULT_THEME_ID, DEFAULT_UI_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_UI_FONT_SIZE,
-    ThemeAppearance,
+    ThemeAppearance, UpdateCheckFrequency,
 };
 use crate::i18n::{self, Language};
 use crate::launcher::{
@@ -54,11 +54,16 @@ use crate::ui::theme::{
     agent_accent, agent_color_name, all_themes, apply_theme_from_config, apply_ui_typography,
     heat_level_color, swatch_color, sync_system_appearance_if_following,
 };
+use crate::update::{
+    APP_VERSION, GITHUB_RELEASES_URL, ReleaseInfo, UpdateCheckOutcome, UpdateCheckState,
+    check_github_latest_release,
+};
 
 const MAX_CARD_BADGES: usize = 5;
 const HEATMAP_WEEKS: usize = 24;
 const HEATMAP_DAYS: usize = 7;
 const MEMORY_POLL_INTERVAL_SECS: u64 = 3;
+const UPDATE_POLL_INTERVAL_SECS: u64 = 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveView {
@@ -221,6 +226,9 @@ pub struct ProjectWindow {
     refresh_pending: bool,
     memory_usage_text: Option<SharedString>,
     _memory_monitor_task: Task<()>,
+    update_state: UpdateCheckState,
+    notified_update_tag: Option<String>,
+    _update_scheduler_task: Task<()>,
     search_input: Entity<InputState>,
     rename_input: Entity<InputState>,
     editing_project_path: Option<PathBuf>,
@@ -322,6 +330,28 @@ impl ProjectWindow {
             }
         });
 
+        let update_scheduler_task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let mut is_startup = true;
+            loop {
+                let now = Utc::now().timestamp();
+                let res = this.update_in(cx, |panel, window, cx| {
+                    if panel.app_config.should_auto_check_updates(now, is_startup) {
+                        panel.trigger_update_check(false, window, cx);
+                    }
+                });
+                if res.is_err() {
+                    break;
+                }
+                is_startup = false;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(UPDATE_POLL_INTERVAL_SECS))
+                    .await;
+            }
+        });
+
         let mut view = Self {
             report: empty_report,
             app_config,
@@ -338,6 +368,9 @@ impl ProjectWindow {
             refresh_pending: false,
             memory_usage_text,
             _memory_monitor_task: memory_monitor_task,
+            update_state: UpdateCheckState::Idle,
+            notified_update_tag: None,
+            _update_scheduler_task: update_scheduler_task,
             search_input,
             rename_input,
             editing_project_path: None,
@@ -368,9 +401,10 @@ impl ProjectWindow {
         let font_select = cx.new(|cx| {
             SelectState::new(SearchableVec::new(families), selected, window, cx).searchable(true)
         });
-        let parent = cx.entity().downgrade();
+        let parent_entity = cx.entity();
+        let parent = parent_entity.downgrade();
         let panel = cx.new(|cx| {
-            let subscription = cx.subscribe_in(
+            let font_sub = cx.subscribe_in(
                 &font_select,
                 window,
                 |this: &mut SettingsPanel, _, event, window, cx| {
@@ -383,15 +417,16 @@ impl ProjectWindow {
                     });
                 },
             );
+            let parent_sub = cx.observe(&parent_entity, |_, _, cx| cx.notify());
             SettingsPanel {
                 parent,
                 tab: 0,
                 font_select,
-                _font_subscription: subscription,
+                _subscriptions: vec![font_sub, parent_sub],
             }
         });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(560.0)).child(panel.clone())
+            dialog.w(px(600.0)).child(panel.clone())
         });
     }
 
@@ -446,6 +481,130 @@ impl ProjectWindow {
         cx.activate(true);
         window.activate_window();
         cx.notify();
+    }
+
+    /// 切换是否自动检测更新并保存配置。
+    fn set_auto_check_updates(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_config.auto_check_updates == enabled {
+            return;
+        }
+        self.app_config.auto_check_updates = enabled;
+        self.save_config_or_notify(window, cx);
+        cx.notify();
+    }
+
+    /// 设置自动更新检测频率并保存配置。
+    fn set_update_check_frequency(
+        &mut self,
+        frequency: UpdateCheckFrequency,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app_config.update_check_frequency == frequency {
+            return;
+        }
+        self.app_config.update_check_frequency = frequency;
+        self.save_config_or_notify(window, cx);
+        cx.notify();
+    }
+
+    /// 触发 GitHub Release 更新检测，手动触发时向用户反馈完整结果。
+    fn trigger_update_check(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.update_state, UpdateCheckState::Checking) {
+            return;
+        }
+        let previous_state = self.update_state.clone();
+        self.update_state = UpdateCheckState::Checking;
+        cx.notify();
+
+        let task = cx
+            .background_executor()
+            .spawn(async move { check_github_latest_release() });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |panel, window, cx| match result {
+                Ok(UpdateCheckOutcome::UpdateAvailable { release, checked_at }) => {
+                    panel.app_config.last_update_check_at = Some(checked_at);
+                    if let Err(err) = panel.app_config.save() {
+                        eprintln!("warning: failed to persist update check timestamp: {err}");
+                    }
+                    let should_notify = manual
+                        || panel.notified_update_tag.as_deref() != Some(release.tag_name.as_str());
+                    panel.update_state = UpdateCheckState::Available(release.clone());
+                    if should_notify {
+                        panel.notified_update_tag = Some(release.tag_name.clone());
+                        panel.push_update_available_notification(&release, window, cx);
+                    }
+                    cx.notify();
+                }
+                Ok(UpdateCheckOutcome::UpToDate { checked_at, .. }) => {
+                    panel.app_config.last_update_check_at = Some(checked_at);
+                    if let Err(err) = panel.app_config.save() {
+                        eprintln!("warning: failed to persist update check timestamp: {err}");
+                    }
+                    panel.update_state = UpdateCheckState::UpToDate { checked_at };
+                    if manual {
+                        window.push_notification(
+                            Notification::success(tr_fmt!(
+                                "当前已是最新版本 {APP_VERSION}",
+                                "You are up to date ({APP_VERSION})"
+                            )),
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                }
+                Err(err) => {
+                    if manual {
+                        let msg = format!("{err:#}");
+                        panel.update_state = UpdateCheckState::Failed(msg.clone());
+                        window.push_notification(
+                            Notification::error(tr_fmt!(
+                                "检查更新失败：{msg}",
+                                "Failed to check for updates: {msg}"
+                            )),
+                            cx,
+                        );
+                    } else {
+                        eprintln!("warning: automatic update check failed: {err:#}");
+                        panel.update_state = previous_state;
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 推送新版本通知并提供跳转到 GitHub Release 的按钮。
+    fn push_update_available_notification(
+        &self,
+        release: &ReleaseInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tag = release.tag_name.clone();
+        let release_url = release.html_url.clone();
+        window.push_notification(
+            Notification::info(tr_fmt!(
+                "发现新版本 {tag}（当前 {APP_VERSION}），可前往 GitHub Release 下载。",
+                "Version {tag} is available (current {APP_VERSION}). Open GitHub Release to download."
+            ))
+            .title(tr!("发现新版本", "Update available"))
+            .action(move |_, _, _| {
+                let url = release_url.clone();
+                Button::new("toast-open-release")
+                    .primary()
+                    .small()
+                    .icon(LucideIconName::ExternalLink)
+                    .label(tr!("前往 Release", "Open Release"))
+                    .on_click(move |_, _, cx| {
+                        cx.open_url(&url);
+                    })
+            }),
+            cx,
+        );
     }
 
     /// 切换并保存界面语言，刷新依赖语言的内容。
@@ -1147,6 +1306,33 @@ impl ProjectWindow {
                     h_flex()
                         .items_center()
                         .gap_1()
+                        .when_some(
+                            match &self.update_state {
+                                UpdateCheckState::Available(release) => Some(release.clone()),
+                                _ => None,
+                            },
+                            |el, release| {
+                                let url = release.html_url.clone();
+                                el.child(
+                                    Button::new("titlebar-update-available")
+                                        .primary()
+                                        .xsmall()
+                                        .icon(LucideIconName::ExternalLink)
+                                        .label(tr_fmt!(
+                                            "新版本 {}",
+                                            "Update {}",
+                                            release.tag_name
+                                        ))
+                                        .tooltip(tr!(
+                                            "前往 GitHub Release 下载新版本",
+                                            "Open GitHub Release to download the update"
+                                        ))
+                                        .on_click(move |_, _, cx| {
+                                            cx.open_url(&url);
+                                        }),
+                                )
+                            },
+                        )
                         .child(
                             Button::new("titlebar-refresh")
                                 .ghost()
@@ -2450,13 +2636,13 @@ impl ProjectWindow {
     }
 }
 
-/// 设置窗口的常规、软件启用和隐藏项目面板。
+/// 设置窗口的常规、主题、软件启用、隐藏项目和更新面板。
 struct SettingsPanel {
     parent: WeakEntity<ProjectWindow>,
     /// 当前选中的标签页索引。
     tab: usize,
     font_select: Entity<SelectState<SearchableVec<String>>>,
-    _font_subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPanel {
@@ -2732,6 +2918,228 @@ impl SettingsPanel {
             )
     }
 
+    /// 渲染版本信息、自动更新开关、检测频率和手动检查更新操作。
+    fn render_updates(
+        &self,
+        auto_check_updates: bool,
+        frequency: UpdateCheckFrequency,
+        last_checked_at: Option<i64>,
+        update_state: &UpdateCheckState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let is_checking = matches!(update_state, UpdateCheckState::Checking);
+        let available_release = match update_state {
+            UpdateCheckState::Available(release) => Some(release.clone()),
+            _ => None,
+        };
+
+        let (status_text, status_color) = match update_state {
+            UpdateCheckState::Idle => (
+                tr!(
+                    "通过 GitHub Releases 检测新版本",
+                    "Checks GitHub Releases for newer versions"
+                )
+                .to_string(),
+                cx.theme().muted_foreground,
+            ),
+            UpdateCheckState::Checking => (
+                tr!(
+                    "正在从 GitHub Releases 检查更新...",
+                    "Checking GitHub Releases for updates..."
+                )
+                .to_string(),
+                cx.theme().muted_foreground,
+            ),
+            UpdateCheckState::UpToDate { .. } => (
+                tr_fmt!(
+                    "当前已是最新版本（{APP_VERSION}）",
+                    "You are on the latest version ({APP_VERSION})"
+                ),
+                cx.theme().green,
+            ),
+            UpdateCheckState::Available(release) => (
+                tr_fmt!(
+                    "发现新版本 {}，请前往 GitHub Release 下载安装",
+                    "New version {} is available on GitHub Releases",
+                    release.tag_name
+                ),
+                cx.theme().primary,
+            ),
+            UpdateCheckState::Failed(err) => (
+                tr_fmt!("检查更新失败：{err}", "Update check failed: {err}"),
+                cx.theme().red,
+            ),
+        };
+
+        let last_checked_text = last_checked_at
+            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+            .map(|dt| {
+                let formatted = dt.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+                tr_fmt!("上次检查：{formatted}", "Last checked: {formatted}")
+            });
+
+        let mut action_row = h_flex().items_center().gap_2().child(
+            Button::new("settings-check-updates")
+                .outline()
+                .small()
+                .icon(IconName::RefreshCw)
+                .loading(is_checking)
+                .disabled(is_checking)
+                .label(tr!("立即检查更新", "Check for updates"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.with_parent(cx, |panel, pcx| {
+                        panel.trigger_update_check(true, window, pcx);
+                    });
+                })),
+        );
+
+        if let Some(release) = available_release {
+            let release_url = release.html_url.clone();
+            action_row = action_row.child(
+                Button::new("settings-open-latest-release")
+                    .primary()
+                    .small()
+                    .icon(LucideIconName::ExternalLink)
+                    .label(tr_fmt!(
+                        "前往 Release 下载 {}",
+                        "Download {} on Release",
+                        release.tag_name
+                    ))
+                    .on_click(move |_, _, cx| {
+                        cx.open_url(&release_url);
+                    }),
+            );
+        } else {
+            action_row = action_row.child(
+                Button::new("settings-open-releases-page")
+                    .ghost()
+                    .small()
+                    .icon(LucideIconName::ExternalLink)
+                    .label(tr!("打开 Releases 页面", "Open Releases page"))
+                    .on_click(|_, _, cx| {
+                        cx.open_url(GITHUB_RELEASES_URL);
+                    }),
+            );
+        }
+
+        let mut frequency_buttons = h_flex().gap_2();
+        for (idx, item) in UpdateCheckFrequency::ALL.iter().copied().enumerate() {
+            let label = match item {
+                UpdateCheckFrequency::OnStartup => tr!("每次启动", "On startup"),
+                UpdateCheckFrequency::Daily => tr!("每天", "Daily"),
+                UpdateCheckFrequency::Weekly => tr!("每周", "Weekly"),
+                UpdateCheckFrequency::Monthly => tr!("每月", "Monthly"),
+            };
+            let button = Button::new(SharedString::from(format!("update-freq-{idx}")))
+                .small()
+                .disabled(!auto_check_updates)
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.with_parent(cx, |panel, pcx| {
+                        panel.set_update_check_frequency(item, window, pcx);
+                    });
+                }));
+            frequency_buttons = frequency_buttons.child(if item == frequency {
+                button.primary()
+            } else {
+                button.outline()
+            });
+        }
+
+        v_flex()
+            .w_full()
+            .gap_4()
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2p5()
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().group_box)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().foreground)
+                                            .child(tr!("当前版本", "Current version")),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded(px(4.0))
+                                            .bg(cx.theme().secondary)
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(cx.theme().foreground)
+                                            .child(APP_VERSION),
+                                    ),
+                            )
+                            .when_some(last_checked_text, |el, text| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(text),
+                                )
+                            }),
+                    )
+                    .child(div().text_xs().text_color(status_color).child(status_text))
+                    .child(action_row),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(tr!("自动检查更新", "Automatic update checks"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(tr!(
+                                        "关闭后不再自动检测，仅可通过上方按钮手动检查",
+                                        "When disabled, updates are only checked manually"
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Switch::new("switch-auto-check-updates")
+                            .small()
+                            .checked(auto_check_updates)
+                            .on_change(cx.listener(|this, checked: &bool, window, cx| {
+                                let checked = *checked;
+                                this.with_parent(cx, |panel, pcx| {
+                                    panel.set_auto_check_updates(checked, window, pcx);
+                                });
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(tr!("更新检测频率", "Update check frequency"))
+                    .child(frequency_buttons),
+            )
+    }
+
     /// 更新主窗口状态并刷新设置面板。
     fn with_parent(
         &self,
@@ -2751,7 +3159,18 @@ impl Render for SettingsPanel {
         let Some(parent) = self.parent.upgrade() else {
             return div().into_any_element();
         };
-        let (enabled_flags, mut hidden, font_size, hide_dock_icon, active_theme_id, theme_appearance) = {
+        let (
+            enabled_flags,
+            mut hidden,
+            font_size,
+            hide_dock_icon,
+            active_theme_id,
+            theme_appearance,
+            auto_check_updates,
+            update_check_frequency,
+            last_update_check_at,
+            update_state,
+        ) = {
             let panel = parent.read(cx);
             let flags: Vec<(AgentKind, bool)> = AgentKind::ALL
                 .iter()
@@ -2770,6 +3189,10 @@ impl Render for SettingsPanel {
                 panel.app_config.hide_dock_icon,
                 panel.app_config.effective_theme_id().to_string(),
                 panel.app_config.theme_appearance,
+                panel.app_config.auto_check_updates,
+                panel.app_config.update_check_frequency,
+                panel.app_config.last_update_check_at,
+                panel.update_state.clone(),
             )
         };
         #[cfg(not(target_os = "macos"))]
@@ -2890,7 +3313,16 @@ impl Render for SettingsPanel {
                 )
                 .child(agent_rows)
                 .into_any_element(),
-            _ => hidden_rows.into_any_element(),
+            3 => hidden_rows.into_any_element(),
+            _ => self
+                .render_updates(
+                    auto_check_updates,
+                    update_check_frequency,
+                    last_update_check_at,
+                    &update_state,
+                    cx,
+                )
+                .into_any_element(),
         };
 
         v_flex()
@@ -2909,7 +3341,8 @@ impl Render for SettingsPanel {
                         .child(Tab::new().label(tr!("常规", "General")))
                         .child(Tab::new().label(tr!("主题", "Themes")))
                         .child(Tab::new().label(tr!("软件启用", "Apps")))
-                        .child(Tab::new().label(tr!("隐藏项目", "Hidden projects"))),
+                        .child(Tab::new().label(tr!("隐藏项目", "Hidden projects")))
+                        .child(Tab::new().label(tr!("更新", "Updates"))),
                 ),
             )
             .child(

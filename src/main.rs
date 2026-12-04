@@ -8,6 +8,7 @@ mod model;
 mod scanner;
 mod tray;
 mod ui;
+mod update;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,6 +66,10 @@ impl Global for AppState {}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("{APP_NAME} {}", crate::update::APP_VERSION);
+        return;
+    }
     if args.iter().any(|a| a == "--dump" || a == "--json") {
         run_cli_dump(args.iter().any(|a| a == "--json"));
         return;
