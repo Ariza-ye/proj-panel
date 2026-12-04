@@ -15,6 +15,21 @@ const CONFIG_FILE_NAME: &str = "config.json";
 pub const MIN_UI_FONT_SIZE: u8 = 14;
 pub const DEFAULT_UI_FONT_SIZE: u8 = 16;
 pub const MAX_UI_FONT_SIZE: u8 = 20;
+pub const DEFAULT_THEME_ID: &str = "default";
+
+/// 界面外观模式（跟随系统、浅色或深色）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeAppearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeAppearance {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+}
 
 /// Persistent user configuration for ProjPanel.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -40,9 +55,23 @@ pub struct AppConfig {
     /// 是否在 macOS 下隐藏 Dock 栏图标。
     #[serde(default)]
     pub hide_dock_icon: bool,
+    /// 选中的配色主题标识，未设置时使用默认主题。
+    #[serde(default)]
+    pub theme_name: Option<String>,
+    /// 外观模式（跟随系统、浅色或深色）。
+    #[serde(default)]
+    pub theme_appearance: ThemeAppearance,
 }
 
 impl AppConfig {
+    /// 读取当前生效的主题标识。
+    pub fn effective_theme_id(&self) -> &str {
+        self.theme_name
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or(DEFAULT_THEME_ID)
+    }
+
     /// 读取界面基准字号，并限制在支持的范围内。
     pub fn effective_ui_font_size(&self) -> u8 {
         self.ui_font_size
@@ -259,5 +288,23 @@ mod tests {
 
         let loaded = AppConfig::load_from(&cfg_path);
         assert!(loaded.hide_dock_icon);
+    }
+
+    #[test]
+    fn persists_theme_name_and_appearance() {
+        let tmp = tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.json");
+
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.effective_theme_id(), DEFAULT_THEME_ID);
+        assert_eq!(cfg.theme_appearance, ThemeAppearance::System);
+
+        cfg.theme_name = Some("ayu".to_string());
+        cfg.theme_appearance = ThemeAppearance::Dark;
+        cfg.save_to(&cfg_path).unwrap();
+
+        let loaded = AppConfig::load_from(&cfg_path);
+        assert_eq!(loaded.effective_theme_id(), "ayu");
+        assert_eq!(loaded.theme_appearance, ThemeAppearance::Dark);
     }
 }

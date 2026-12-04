@@ -25,8 +25,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme, ColorName, Disableable, Icon, IconName, IndexPath, Side, Sizable, Theme, ThemeMode,
-    TitleBar, WindowExt, h_flex, v_flex,
+    ActiveTheme, ColorName, Disableable, Icon, IconName, IndexPath, Side, Sizable, TitleBar,
+    WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Entity, FontWeight, MouseButton, ScrollStrategy,
@@ -36,8 +36,10 @@ use gpui_kit::{
 
 #[cfg(target_os = "macos")]
 use crate::app_icon::apply_dock_visibility;
-use crate::app_icon::apply_dock_icon;
-use crate::config::{AppConfig, DEFAULT_UI_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_UI_FONT_SIZE};
+use crate::config::{
+    AppConfig, DEFAULT_THEME_ID, DEFAULT_UI_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_UI_FONT_SIZE,
+    ThemeAppearance,
+};
 use crate::i18n::{self, Language};
 use crate::launcher::{
     DetectedLauncher, LauncherKind, detect_installed_launchers, open_project_with,
@@ -48,7 +50,10 @@ use crate::model::{AgentKind, AggregatedProject, ScanReport};
 use crate::scanner::ScannerRegistry;
 use crate::scanner::paths::{dedup_key, open_in_file_manager};
 use crate::ui::icons::{AgentIcon, agent_icon, launcher_icon};
-use crate::ui::theme::{agent_accent, agent_color_name, apply_ui_typography, heat_level_color};
+use crate::ui::theme::{
+    agent_accent, agent_color_name, all_themes, apply_theme_from_config, apply_ui_typography,
+    heat_level_color, swatch_color, sync_system_appearance_if_following,
+};
 
 const MAX_CARD_BADGES: usize = 5;
 const HEATMAP_WEEKS: usize = 24;
@@ -241,6 +246,7 @@ impl ProjectWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let app_config = AppConfig::load();
+        apply_theme_from_config(&app_config, Some(window), cx);
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr!(
@@ -274,8 +280,7 @@ impl ProjectWindow {
         });
 
         let appearance_sub = window.observe_window_appearance(|window, cx| {
-            Theme::sync_system_appearance(Some(window), cx);
-            apply_dock_icon(cx.theme().is_dark());
+            sync_system_appearance_if_following(Some(window), cx);
         });
 
         let empty_report = Arc::new(ScanReport::default());
@@ -386,8 +391,41 @@ impl ProjectWindow {
             }
         });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(520.0)).child(panel.clone())
+            dialog.w(px(560.0)).child(panel.clone())
         });
+    }
+
+    /// 切换配色主题并保存配置。
+    fn set_theme_name(
+        &mut self,
+        theme_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = (theme_id != DEFAULT_THEME_ID).then(|| theme_id.to_string());
+        if self.app_config.theme_name == next {
+            return;
+        }
+        self.app_config.theme_name = next;
+        apply_theme_from_config(&self.app_config, Some(window), cx);
+        self.save_config_or_notify(window, cx);
+        cx.notify();
+    }
+
+    /// 切换浅色、深色或跟随系统外观并保存配置。
+    fn set_theme_appearance(
+        &mut self,
+        appearance: ThemeAppearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app_config.theme_appearance == appearance {
+            return;
+        }
+        self.app_config.theme_appearance = appearance;
+        apply_theme_from_config(&self.app_config, Some(window), cx);
+        self.save_config_or_notify(window, cx);
+        cx.notify();
     }
 
     /// 更新应用界面文字样式并保存用户偏好。
@@ -1147,15 +1185,14 @@ impl ProjectWindow {
                                 } else {
                                     tr!("切换到深色主题", "Switch to dark theme")
                                 })
-                                .on_click(|_, window, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     let next = if cx.theme().is_dark() {
-                                        ThemeMode::Light
+                                        ThemeAppearance::Light
                                     } else {
-                                        ThemeMode::Dark
+                                        ThemeAppearance::Dark
                                     };
-                                    Theme::change(next, Some(window), cx);
-                                    apply_dock_icon(next.is_dark());
-                                }),
+                                    this.set_theme_appearance(next, window, cx);
+                                })),
                         ),
                 ),
         )
@@ -2552,6 +2589,149 @@ impl SettingsPanel {
         general
     }
 
+    /// 渲染外观模式（跟随系统/浅色/深色）与双列配色主题选择器。
+    fn render_appearance(
+        &self,
+        active_theme_id: &str,
+        appearance: ThemeAppearance,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+
+        let mut mode_buttons = h_flex().gap_2();
+        for (idx, mode) in ThemeAppearance::ALL.iter().copied().enumerate() {
+            let label = match mode {
+                ThemeAppearance::System => tr!("跟随系统", "System"),
+                ThemeAppearance::Light => tr!("浅色", "Light"),
+                ThemeAppearance::Dark => tr!("深色", "Dark"),
+            };
+            let button = Button::new(SharedString::from(format!("appearance-mode-{idx}")))
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.with_parent(cx, |panel, pcx| {
+                        panel.set_theme_appearance(mode, window, pcx);
+                    });
+                }));
+            mode_buttons = mode_buttons.child(if mode == appearance {
+                button.primary()
+            } else {
+                button.outline()
+            });
+        }
+
+        let themes = all_themes();
+        let mut grid = v_flex().w_full().gap_1p5();
+        for pair in themes.chunks(2) {
+            let mut row = h_flex().w_full().gap_2();
+            for preset in pair {
+                let is_selected = preset.id.eq_ignore_ascii_case(active_theme_id);
+                let theme_id = preset.id;
+                let dot_color = swatch_color(preset, is_dark);
+
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("theme-opt-{}", preset.id)))
+                        .flex_1()
+                        .min_w_0()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(if is_selected {
+                            cx.theme().list_active_border
+                        } else {
+                            cx.theme().border.opacity(0.6)
+                        })
+                        .bg(if is_selected {
+                            cx.theme().list_active
+                        } else {
+                            cx.theme().group_box
+                        })
+                        .hover(|s| s.bg(cx.theme().list_hover))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.with_parent(cx, |panel, pcx| {
+                                panel.set_theme_name(theme_id, window, pcx);
+                            });
+                        }))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .size(px(20.0))
+                                                .rounded(px(6.0))
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .bg(cx.theme().background)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    div()
+                                                        .size(px(9.0))
+                                                        .rounded(px(999.0))
+                                                        .bg(dot_color),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .font_weight(if is_selected {
+                                                    FontWeight::MEDIUM
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                })
+                                                .text_color(cx.theme().foreground)
+                                                .child(preset.name),
+                                        ),
+                                )
+                                .when(is_selected, |el| {
+                                    el.child(
+                                        Icon::new(IconName::Check)
+                                            .xsmall()
+                                            .text_color(cx.theme().primary),
+                                    )
+                                }),
+                        ),
+                );
+            }
+            if pair.len() == 1 {
+                row = row.child(div().flex_1());
+            }
+            grid = grid.child(row);
+        }
+
+        v_flex()
+            .w_full()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(tr!("外观模式", "Appearance"))
+                    .child(mode_buttons),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(tr!("配色主题", "Color theme"))
+                    .child(grid),
+            )
+    }
+
     /// 更新主窗口状态并刷新设置面板。
     fn with_parent(
         &self,
@@ -2571,7 +2751,7 @@ impl Render for SettingsPanel {
         let Some(parent) = self.parent.upgrade() else {
             return div().into_any_element();
         };
-        let (enabled_flags, mut hidden, font_size, hide_dock_icon) = {
+        let (enabled_flags, mut hidden, font_size, hide_dock_icon, active_theme_id, theme_appearance) = {
             let panel = parent.read(cx);
             let flags: Vec<(AgentKind, bool)> = AgentKind::ALL
                 .iter()
@@ -2588,6 +2768,8 @@ impl Render for SettingsPanel {
                 hidden,
                 panel.app_config.effective_ui_font_size(),
                 panel.app_config.hide_dock_icon,
+                panel.app_config.effective_theme_id().to_string(),
+                panel.app_config.theme_appearance,
             )
         };
         #[cfg(not(target_os = "macos"))]
@@ -2691,7 +2873,10 @@ impl Render for SettingsPanel {
                     cx,
                 )
                 .into_any_element(),
-            1 => v_flex()
+            1 => self
+                .render_appearance(&active_theme_id, theme_appearance, cx)
+                .into_any_element(),
+            2 => v_flex()
                 .w_full()
                 .gap_2()
                 .text_size(content_font_size)
@@ -2722,13 +2907,14 @@ impl Render for SettingsPanel {
                             cx.notify();
                         }))
                         .child(Tab::new().label(tr!("常规", "General")))
+                        .child(Tab::new().label(tr!("主题", "Themes")))
                         .child(Tab::new().label(tr!("软件启用", "Apps")))
                         .child(Tab::new().label(tr!("隐藏项目", "Hidden projects"))),
                 ),
             )
             .child(
                 div()
-                    .h(px(360.0))
+                    .h(px(380.0))
                     .overflow_y_scrollbar()
                     .child(div().w_full().min_w_0().pr_2().child(content)),
             )

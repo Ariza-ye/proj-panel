@@ -29,7 +29,7 @@ use crate::scanner::ScannerRegistry;
 use crate::scanner::paths::open_in_file_manager;
 use crate::tray::{TrayAnchor, TrayCommand, TrayHandle, compute_popover_bounds};
 use crate::ui::icons::AppAssets;
-use crate::ui::theme::apply_ui_typography;
+use crate::ui::theme::apply_theme_from_config;
 use crate::ui::tray_popover::{POPOVER_HEIGHT, POPOVER_WIDTH, TrayPopover, TrayPopoverCallbacks};
 use crate::ui::window::{ProjectWindow, ProjectWindowCallbacks};
 
@@ -81,6 +81,8 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_app_identity(APP_ID, APP_NAME);
         let app_config = config::AppConfig::load();
+        i18n::set_current(app_config.language);
+        apply_theme_from_config(&app_config, None, cx);
         app_icon::apply_dock_visibility(app_config.hide_dock_icon, cx.theme().is_dark());
 
         cx.bind_keys([
@@ -90,8 +92,6 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &RefreshProjects, cx| refresh_projects(cx));
-        i18n::set_current(app_config.language);
-        apply_ui_typography(&app_config, cx);
         apply_app_menus(cx);
 
         cx.set_global(AppState {

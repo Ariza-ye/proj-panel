@@ -16,7 +16,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Side, Sizable, Theme, WindowExt, h_flex, v_flex,
+    ActiveTheme, Icon, IconName, Side, Sizable, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Entity, FontWeight, KeyDownEvent, ScrollStrategy,
@@ -24,13 +24,13 @@ use gpui_kit::{
     uniform_list,
 };
 
-use crate::app_icon::apply_dock_icon;
 use crate::launcher::{
     DetectedLauncher, LauncherKind, partition_launchers_for_project, resolve_primary_launcher,
 };
 use crate::model::{AggregatedProject, ScanReport};
 use crate::scanner::paths::dedup_key;
 use crate::ui::icons::{agent_icon, launcher_icon, render_app_brand_icon};
+use crate::ui::theme::sync_system_appearance_if_following;
 use crate::ui::window::{format_relative_time, sample_memory_usage_text};
 
 pub const POPOVER_WIDTH: f32 = 408.0;
@@ -142,7 +142,7 @@ impl TrayPopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Theme::sync_system_appearance(Some(window), cx);
+        sync_system_appearance_if_following(Some(window), cx);
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -189,8 +189,7 @@ impl TrayPopover {
         });
 
         let appearance_sub = window.observe_window_appearance(|window, cx| {
-            Theme::sync_system_appearance(Some(window), cx);
-            apply_dock_icon(cx.theme().is_dark());
+            sync_system_appearance_if_following(Some(window), cx);
         });
 
         let was_activated = window.is_window_active();
