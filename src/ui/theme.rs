@@ -45,7 +45,7 @@ pub fn agent_color_name(agent: AgentKind) -> ColorName {
         AgentKind::VsCode => ColorName::Indigo,
         AgentKind::Trae => ColorName::Pink,
         AgentKind::Kiro => ColorName::Amber,
-        AgentKind::Antigravity => ColorName::Purple,
+        AgentKind::Antigravity | AgentKind::AntigravityIde => ColorName::Purple,
         AgentKind::Cline => ColorName::Yellow,
         AgentKind::RooCode => ColorName::Rose,
         AgentKind::IntelliJIdea => ColorName::Rose,

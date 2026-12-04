@@ -184,7 +184,7 @@ impl AgentIcon {
             AgentKind::VsCode => "icons/agents/vscode.svg",
             AgentKind::Trae => "icons/agents/trae.svg",
             AgentKind::Kiro => "icons/agents/kiro.svg",
-            AgentKind::Antigravity => "icons/agents/antigravity.svg",
+            AgentKind::Antigravity | AgentKind::AntigravityIde => "icons/agents/antigravity.svg",
             AgentKind::Cline => "icons/agents/cline.svg",
             AgentKind::RooCode => "icons/agents/roo-code.svg",
             AgentKind::IntelliJIdea => "icons/agents/intellij-idea.svg",

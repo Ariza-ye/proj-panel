@@ -9,7 +9,7 @@ use crate::model::{AgentKind, AgentProjectEntry};
 use crate::scanner::AgentScanner;
 use crate::scanner::paths::{app_config_dir, decode_file_uri, file_mtime_secs, normalize_path};
 
-/// Unified scanner for VS Code and VS Code-derived AI IDEs (Cursor, Windsurf, Trae, Kiro, Antigravity).
+/// Unified scanner for VS Code and VS Code-derived AI IDEs (Cursor, Windsurf, Trae, Kiro, Antigravity IDE).
 pub struct VsCodeFamilyScanner {
     agent: AgentKind,
     app_dir_names: &'static [&'static str],
@@ -51,10 +51,10 @@ impl VsCodeFamilyScanner {
         }
     }
 
-    pub fn antigravity() -> Self {
+    pub fn antigravity_ide() -> Self {
         Self {
-            agent: AgentKind::Antigravity,
-            app_dir_names: &["Antigravity"],
+            agent: AgentKind::AntigravityIde,
+            app_dir_names: &["Antigravity IDE", "Antigravity"],
         }
     }
 }

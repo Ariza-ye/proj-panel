@@ -200,13 +200,16 @@ pub fn normalize_unix_timestamp(raw: i64) -> Option<i64> {
     }
 }
 
-/// Parses an RFC3339 or SQLite UTC timestamp string (`YYYY-MM-DD HH:MM:SS`) into Unix seconds.
+/// Parses an RFC3339 or SQLite UTC/offset timestamp string into Unix seconds.
 pub fn parse_timestamp_str(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.timestamp());
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f%#z") {
         return Some(dt.timestamp());
     }
     if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
@@ -268,5 +271,9 @@ mod tests {
     fn parses_timestamp_strings() {
         assert!(parse_timestamp_str("2026-11-23 03:51:00").is_some());
         assert!(parse_timestamp_str("2026-11-23T03:51:00Z").is_some());
+        assert_eq!(
+            parse_timestamp_str("2026-12-04 05:30:32.57883+00:00"),
+            parse_timestamp_str("2026-12-04T05:30:32Z")
+        );
     }
 }

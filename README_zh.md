@@ -25,8 +25,9 @@
 | Herdr | 配置目录中 `herdr/session.json`、`herdr/sessions/*/session.json` 保存的终端版工作区，以及状态目录中 `herdr-core/*/docs.json` 保存的桌面版工作区（只读） |
 | Macterm | macOS 下 `~/Library/Application Support/Macterm/projects.json` 与 `workspaces_v3.json` 中保存的本地项目及窗格元数据（只读） |
 | WorkBuddy / WorkBuddy AI | `~/.workbuddy/workbuddy.db`、`~/.workbuddy-ai/workbuddy.db` 中已保存的工作区及会话元数据（只读 SQLite） |
+| Antigravity | 官方桌面端注册在 `~/.gemini/config/projects/*.json` 的项目及 `~/.gemini/antigravity/conversation_summaries.db` 中的非 CLI 会话元数据（只读 SQLite） |
 | Zed | `Zed/db/0-stable/db.sqlite` 等通道 `workspaces` 表（只读 SQLite） |
-| Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity | 各应用 `User/workspaceStorage/*/workspace.json` |
+| Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity IDE | 各应用 `User/workspaceStorage/*/workspace.json` |
 | Cline / Roo Code | VS Code 系 `User/globalStorage/*/state/taskHistory.json` |
 | JetBrains IDE（IntelliJ IDEA / PyCharm / WebStorm / GoLand / CLion / PhpStorm / Rider / RustRover / RubyMine） | `JetBrains/<Product><Version>/options/recentProjects.xml`（Rider 含 `recentSolutions.xml`） |
 

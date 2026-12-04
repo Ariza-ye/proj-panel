@@ -21,6 +21,7 @@ pub enum LauncherKind {
     Windsurf,
     Trae,
     Kiro,
+    AntigravityIde,
     Zed,
     IntelliJIdea,
     PyCharm,
@@ -33,7 +34,6 @@ pub enum LauncherKind {
     RubyMine,
 
     // AI desktop applications
-    Antigravity,
     CodexApp,
     ClaudeDesktop,
     OpenCodeApp,
@@ -64,6 +64,7 @@ impl LauncherKind {
         Self::Cursor,
         Self::Windsurf,
         Self::Kiro,
+        Self::AntigravityIde,
         Self::PyCharm,
         Self::WebStorm,
         Self::GoLand,
@@ -72,7 +73,6 @@ impl LauncherKind {
         Self::Rider,
         Self::RustRover,
         Self::RubyMine,
-        Self::Antigravity,
         Self::CodexApp,
         Self::ClaudeDesktop,
         Self::OpenCodeApp,
@@ -99,6 +99,7 @@ impl LauncherKind {
             Self::Windsurf => "windsurf",
             Self::Trae => "trae",
             Self::Kiro => "kiro",
+            Self::AntigravityIde => "antigravity-ide",
             Self::Zed => "zed",
             Self::IntelliJIdea => "intellij-idea",
             Self::PyCharm => "pycharm",
@@ -109,7 +110,6 @@ impl LauncherKind {
             Self::Rider => "rider",
             Self::RustRover => "rustrover",
             Self::RubyMine => "rubymine",
-            Self::Antigravity => "antigravity",
             Self::CodexApp => "codex-app",
             Self::ClaudeDesktop => "claude-desktop",
             Self::OpenCodeApp => "opencode-app",
@@ -137,6 +137,7 @@ impl LauncherKind {
             Self::Windsurf => "Windsurf",
             Self::Trae => "Trae",
             Self::Kiro => "Kiro",
+            Self::AntigravityIde => "Antigravity IDE",
             Self::Zed => "Zed",
             Self::IntelliJIdea => "IntelliJ IDEA",
             Self::PyCharm => "PyCharm",
@@ -147,7 +148,6 @@ impl LauncherKind {
             Self::Rider => "Rider",
             Self::RustRover => "RustRover",
             Self::RubyMine => "RubyMine",
-            Self::Antigravity => "Antigravity",
             Self::CodexApp => "Codex",
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
@@ -188,6 +188,7 @@ impl LauncherKind {
             Self::Windsurf => "Windsurf",
             Self::Trae => "Trae",
             Self::Kiro => "Kiro",
+            Self::AntigravityIde => "Agy IDE",
             Self::Zed => "Zed",
             Self::IntelliJIdea => "IDEA",
             Self::PyCharm => "PyCharm",
@@ -198,7 +199,6 @@ impl LauncherKind {
             Self::Rider => "Rider",
             Self::RustRover => "RustRover",
             Self::RubyMine => "RubyMine",
-            Self::Antigravity => "Agy",
             Self::CodexApp => "Codex",
             Self::ClaudeDesktop => "Claude",
             Self::OpenCodeApp => "OpenCode",
@@ -226,6 +226,7 @@ impl LauncherKind {
             | Self::Windsurf
             | Self::Trae
             | Self::Kiro
+            | Self::AntigravityIde
             | Self::Zed
             | Self::IntelliJIdea
             | Self::PyCharm
@@ -236,8 +237,7 @@ impl LauncherKind {
             | Self::Rider
             | Self::RustRover
             | Self::RubyMine => LauncherCategory::Editor,
-            Self::Antigravity
-            | Self::CodexApp
+            Self::CodexApp
             | Self::ClaudeDesktop
             | Self::OpenCodeApp
             | Self::OpenChamberApp
@@ -264,6 +264,7 @@ impl LauncherKind {
             Self::Windsurf => Some(AgentKind::Windsurf),
             Self::Trae => Some(AgentKind::Trae),
             Self::Kiro => Some(AgentKind::Kiro),
+            Self::AntigravityIde => Some(AgentKind::AntigravityIde),
             Self::Zed => Some(AgentKind::Zed),
             Self::IntelliJIdea => Some(AgentKind::IntelliJIdea),
             Self::PyCharm => Some(AgentKind::PyCharm),
@@ -274,7 +275,6 @@ impl LauncherKind {
             Self::Rider => Some(AgentKind::Rider),
             Self::RustRover => Some(AgentKind::RustRover),
             Self::RubyMine => Some(AgentKind::RubyMine),
-            Self::Antigravity => Some(AgentKind::Antigravity),
             Self::CodexApp => Some(AgentKind::Codex),
             Self::ClaudeDesktop => Some(AgentKind::ClaudeCode),
             Self::OpenCodeApp => Some(AgentKind::OpenCode),
@@ -633,6 +633,27 @@ fn find_macos_app_by_bundle_id(bundles: &[AppBundleEntry], bundle_ids: &[&str]) 
         .map(|b| b.path.clone())
 }
 
+/// 确认资源目录属于 IDE，避免把覆盖旧版 IDE 的桌面端识别成编辑器。
+fn has_antigravity_ide_resources(resources: &Path) -> bool {
+    resources.join("app/product.json").is_file() && !resources.join("app.asar").exists()
+}
+
+/// 优先识别独立 IDE，再查找仍用旧名称的 VS Code 版安装包。
+#[cfg(target_os = "macos")]
+fn find_macos_antigravity_ide(bundles: &[AppBundleEntry]) -> Option<PathBuf> {
+    find_macos_app_exact(bundles, &["Antigravity IDE.app"])
+        .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.google.antigravity.ide"]))
+        .or_else(|| {
+            bundles
+                .iter()
+                .find(|bundle| {
+                    bundle.name_lower == "antigravity.app"
+                        && has_antigravity_ide_resources(&bundle.path.join("Contents/Resources"))
+                })
+                .map(|bundle| bundle.path.clone())
+        })
+}
+
 #[cfg(target_os = "macos")]
 fn macos_bundle_has_id(app_path: &Path, bundle_ids: &[&str]) -> bool {
     let plist_path = app_path.join("Contents/Info.plist");
@@ -753,6 +774,9 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::Kiro => find_macos_app_exact(bundles, &["Kiro.app"])
             .map(LaunchStrategy::MacOpenApp)
             .or_else(|| cli_fallback(&["kiro"], Vec::new(), true, false)),
+        LauncherKind::AntigravityIde => find_macos_antigravity_ide(bundles)
+            .map(LaunchStrategy::MacOpenApp)
+            .or_else(|| cli_fallback(&["antigravity-ide"], Vec::new(), true, false)),
         LauncherKind::Zed => find_macos_app_exact(bundles, &["Zed.app", "Zed Preview.app"])
             .map(LaunchStrategy::MacOpenApp)
             .or_else(|| cli_fallback(&["zed"], Vec::new(), true, false)),
@@ -783,9 +807,6 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::RubyMine => find_macos_app_prefix(bundles, &["RubyMine"])
             .map(LaunchStrategy::MacOpenApp)
             .or_else(|| cli_fallback(&["rubymine"], Vec::new(), true, false)),
-        LauncherKind::Antigravity => find_macos_app_exact(bundles, &["Antigravity.app"])
-            .map(LaunchStrategy::MacOpenApp)
-            .or_else(|| cli_fallback(&["antigravity"], Vec::new(), true, false)),
         LauncherKind::CodexApp => find_macos_app_exact(bundles, &["Codex.app"])
             .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.openai.codex"]))
             .map(LaunchStrategy::MacOpenApp),
@@ -1006,17 +1027,43 @@ fn find_macterm_cli_project_id(stdout: &[u8], target_key: &str) -> Option<String
     None
 }
 
+/// 在 PATH 中查找第一个存在的候选命令。
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    find_in_path_where(names, |_| true)
+}
+
+/// 按 PATH 顺序查找符合要求的命令，同名候选被排除后继续搜索。
+fn find_in_path_where(names: &[&str], accepts: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
         for &name in names {
             let candidate = dir.join(name);
-            if candidate.is_file() {
+            if candidate.is_file() && accepts(&candidate) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+/// 解析旧版 IDE 的链接和 bin 启动脚本，并检查实际安装目录的资源布局。
+#[cfg(any(test, not(target_os = "macos")))]
+fn is_legacy_antigravity_ide_program(program: &Path) -> bool {
+    let Ok(program) = program.canonicalize() else {
+        return false;
+    };
+    if !program.is_file() {
+        return false;
+    }
+    let Some(dir) = program.parent() else {
+        return false;
+    };
+    let install_dir = if dir.ends_with("bin") {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    has_antigravity_ide_resources(&install_dir.join("resources"))
 }
 
 /// 使用 T3 Code 官方 CLI 将项目目录交给已运行的桌面端。
@@ -1091,6 +1138,53 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
             }
             simple_cli(&["kiro.cmd", "kiro.exe", "kiro"], extra)
         }
+        LauncherKind::AntigravityIde => {
+            let mut current = Vec::new();
+            let mut legacy = Vec::new();
+            for programs in local_app_data
+                .iter()
+                .map(|dir| dir.join("Programs"))
+                .chain(program_files.iter().cloned())
+            {
+                let ide = programs.join("Antigravity IDE");
+                current.push(ide.join("bin/antigravity-ide.cmd"));
+                current.push(ide.join("Antigravity IDE.exe"));
+                let old = programs.join("Antigravity");
+                legacy.push(old.join("Antigravity IDE.exe"));
+                legacy.push(old.join("bin/antigravity.cmd"));
+                legacy.push(old.join("Antigravity.exe"));
+            }
+            find_windows_program(
+                &[
+                    "antigravity-ide.cmd",
+                    "antigravity-ide.exe",
+                    "antigravity-ide",
+                ],
+                &current,
+            )
+            .or_else(|| {
+                find_in_path_where(
+                    &[
+                        "antigravity.cmd",
+                        "Antigravity IDE.exe",
+                        "antigravity.exe",
+                        "antigravity",
+                    ],
+                    is_legacy_antigravity_ide_program,
+                )
+            })
+            .or_else(|| {
+                legacy
+                    .into_iter()
+                    .find(|p| is_legacy_antigravity_ide_program(p))
+            })
+            .map(|program| LaunchStrategy::CliCommand {
+                program,
+                args_before_dir: Vec::new(),
+                pass_dir_as_arg: true,
+                set_current_dir: false,
+            })
+        }
         LauncherKind::Zed => simple_cli(&["zed.exe", "zed"], Vec::new()),
         LauncherKind::IntelliJIdea => {
             simple_cli(&["idea64.exe", "idea.cmd", "idea.bat"], Vec::new())
@@ -1119,16 +1213,6 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
             &["rubymine64.exe", "rubymine.cmd", "rubymine.bat"],
             Vec::new(),
         ),
-        LauncherKind::Antigravity => {
-            let mut extra = Vec::new();
-            if let Some(d) = &local_app_data {
-                extra.push(d.join("Programs/Antigravity/Antigravity.exe"));
-            }
-            simple_cli(
-                &["antigravity.cmd", "antigravity.exe", "antigravity"],
-                extra,
-            )
-        }
         LauncherKind::CodexApp => {
             let mut extra = Vec::new();
             if let Some(d) = &local_app_data {
@@ -1246,6 +1330,39 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         LauncherKind::Windsurf => simple_cli(&["windsurf"]),
         LauncherKind::Trae => simple_cli(&["trae"]),
         LauncherKind::Kiro => simple_cli(&["kiro"]),
+        LauncherKind::AntigravityIde => find_in_path(&["antigravity-ide"])
+            .or_else(|| {
+                dirs::home_dir().and_then(|home| {
+                    [
+                        home.join(".local/share/antigravity-ide/bin/antigravity-ide"),
+                        home.join(".local/share/antigravity-ide/antigravity-ide"),
+                    ]
+                    .into_iter()
+                    .find(|p| p.is_file())
+                })
+            })
+            .or_else(|| find_in_path_where(&["antigravity"], is_legacy_antigravity_ide_program))
+            .or_else(|| {
+                let mut roots = vec![PathBuf::from("/usr/share"), PathBuf::from("/opt")];
+                roots.extend(dirs::data_local_dir());
+                roots
+                    .into_iter()
+                    .flat_map(|root| {
+                        [
+                            root.join("antigravity-ide/bin/antigravity"),
+                            root.join("antigravity-ide/antigravity"),
+                            root.join("antigravity/bin/antigravity"),
+                            root.join("antigravity/antigravity"),
+                        ]
+                    })
+                    .find(|p| is_legacy_antigravity_ide_program(p))
+            })
+            .map(|program| LaunchStrategy::CliCommand {
+                program,
+                args_before_dir: Vec::new(),
+                pass_dir_as_arg: true,
+                set_current_dir: false,
+            }),
         LauncherKind::Zed => simple_cli(&["zed", "zeditor"]),
         LauncherKind::IntelliJIdea => {
             simple_cli(&["idea", "intellij-idea-ultimate", "intellij-idea-community"])
@@ -1260,7 +1377,6 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         LauncherKind::Rider => simple_cli(&["rider"]),
         LauncherKind::RustRover => simple_cli(&["rustrover"]),
         LauncherKind::RubyMine => simple_cli(&["rubymine"]),
-        LauncherKind::Antigravity => simple_cli(&["antigravity"]),
         LauncherKind::CodexApp => simple_cli(&["codex-desktop"]),
         LauncherKind::ClaudeDesktop => simple_cli(&["claude-desktop"]),
         LauncherKind::OpenCodeApp => simple_cli(&["opencode-desktop"]),
@@ -1528,6 +1644,96 @@ mod tests {
 
         let strategy = detect_macos_launcher(LauncherKind::Macterm, &bundles);
         assert_eq!(strategy, Some(LaunchStrategy::MacMactermApp(renamed)));
+    }
+
+    /// 安装包改名后仍可通过 IDE 的 Bundle ID 识别。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detects_antigravity_ide_by_bundle_identifier() {
+        let tmp = tempfile::tempdir().unwrap();
+        let renamed = tmp.path().join("Google Editor.app");
+        std::fs::create_dir_all(renamed.join("Contents")).unwrap();
+        std::fs::write(
+            renamed.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.google.antigravity.ide</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+
+        let bundles = vec![AppBundleEntry {
+            name_lower: "google editor.app".to_string(),
+            path: renamed.clone(),
+        }];
+
+        assert_eq!(find_macos_antigravity_ide(&bundles), Some(renamed));
+    }
+
+    /// 独立 IDE 优先，同名桌面端会被跳过，旧版 IDE 仍可打开项目。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn distinguishes_antigravity_desktop_app_and_ide_bundles() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let desktop_app = tmp.path().join("Antigravity.app");
+        let desktop_resources = desktop_app.join("Contents/Resources");
+        std::fs::create_dir_all(desktop_resources.join("app")).unwrap();
+        std::fs::write(desktop_resources.join("app/product.json"), "{}").unwrap();
+        std::fs::write(desktop_resources.join("app.asar"), "").unwrap();
+
+        let standalone_ide = tmp.path().join("Antigravity IDE.app");
+        std::fs::create_dir_all(standalone_ide.join("Contents/Resources/app")).unwrap();
+        std::fs::write(
+            standalone_ide.join("Contents/Resources/app/product.json"),
+            "{}",
+        )
+        .unwrap();
+
+        let mut bundles = vec![
+            AppBundleEntry {
+                name_lower: "antigravity.app".to_string(),
+                path: desktop_app.clone(),
+            },
+            AppBundleEntry {
+                name_lower: "antigravity ide.app".to_string(),
+                path: standalone_ide.clone(),
+            },
+        ];
+        assert_eq!(find_macos_antigravity_ide(&bundles), Some(standalone_ide));
+        bundles.pop();
+        assert_eq!(find_macos_antigravity_ide(&bundles), None);
+
+        let legacy_ide = tmp.path().join("legacy").join("Antigravity.app");
+        std::fs::create_dir_all(legacy_ide.join("Contents/Resources/app")).unwrap();
+        std::fs::write(legacy_ide.join("Contents/Resources/app/product.json"), "{}").unwrap();
+        bundles.push(AppBundleEntry {
+            name_lower: "antigravity.app".to_string(),
+            path: legacy_ide.clone(),
+        });
+        assert_eq!(find_macos_antigravity_ide(&bundles), Some(legacy_ide));
+    }
+
+    /// 旧版 IDE 的程序和启动脚本都按资源识别，桌面端覆盖安装后不再匹配。
+    #[test]
+    fn distinguishes_legacy_antigravity_programs_from_desktop_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("resources/app")).unwrap();
+        let program = root.join("Antigravity.exe");
+        let script = root.join("bin/antigravity");
+        std::fs::write(&program, "").unwrap();
+        std::fs::write(&script, "").unwrap();
+
+        assert!(!is_legacy_antigravity_ide_program(&program));
+        std::fs::write(root.join("resources/app/product.json"), "{}").unwrap();
+        assert!(is_legacy_antigravity_ide_program(&program));
+        assert!(is_legacy_antigravity_ide_program(&script));
+        std::fs::write(root.join("resources/app.asar"), "").unwrap();
+        assert!(!is_legacy_antigravity_ide_program(&program));
+        assert!(!is_legacy_antigravity_ide_program(&script));
     }
 
     #[cfg(target_os = "macos")]

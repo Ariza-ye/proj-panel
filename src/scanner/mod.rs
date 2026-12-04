@@ -1,3 +1,4 @@
+pub mod antigravity;
 pub mod claude_code;
 pub mod cline_roo;
 pub mod codex;
@@ -63,7 +64,8 @@ impl ScannerRegistry {
                 Box::new(vscode_family::VsCodeFamilyScanner::vscode()),
                 Box::new(vscode_family::VsCodeFamilyScanner::trae()),
                 Box::new(vscode_family::VsCodeFamilyScanner::kiro()),
-                Box::new(vscode_family::VsCodeFamilyScanner::antigravity()),
+                Box::new(antigravity::AntigravityScanner),
+                Box::new(vscode_family::VsCodeFamilyScanner::antigravity_ide()),
                 Box::new(cline_roo::ExtensionAgentScanner::cline()),
                 Box::new(cline_roo::ExtensionAgentScanner::roo_code()),
                 Box::new(jetbrains::JetBrainsFamilyScanner::intellij_idea()),

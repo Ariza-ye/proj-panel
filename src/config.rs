@@ -199,6 +199,26 @@ mod tests {
         assert!(reloaded.custom_names.is_empty());
     }
 
+    /// 旧配置关闭的是 IDE，拆分后仍可单独切换桌面端和 IDE。
+    #[test]
+    fn preserves_legacy_antigravity_ide_switch() {
+        let tmp = tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.json");
+        fs::write(&cfg_path, r#"{"disabled_agents":["antigravity"]}"#).unwrap();
+
+        let mut cfg = AppConfig::load_from(&cfg_path);
+        assert!(!cfg.is_agent_enabled(AgentKind::AntigravityIde));
+        assert!(cfg.is_agent_enabled(AgentKind::Antigravity));
+
+        assert!(cfg.set_agent_enabled(AgentKind::Antigravity, false));
+        assert!(cfg.set_agent_enabled(AgentKind::AntigravityIde, true));
+        cfg.save_to(&cfg_path).unwrap();
+
+        let reloaded = AppConfig::load_from(&cfg_path);
+        assert!(reloaded.is_agent_enabled(AgentKind::AntigravityIde));
+        assert!(!reloaded.is_agent_enabled(AgentKind::Antigravity));
+    }
+
     #[test]
     fn persists_agent_switches_and_hidden_projects() {
         let tmp = tempdir().unwrap();

@@ -11,7 +11,15 @@ use crate::scanner::paths::{
     app_config_dir, file_mtime_secs, normalize_path, normalize_unix_timestamp,
 };
 
-const HOST_EDITORS: &[&str] = &["Code", "Cursor", "Windsurf", "Trae", "Kiro", "Antigravity"];
+const HOST_EDITORS: &[&str] = &[
+    "Code",
+    "Cursor",
+    "Windsurf",
+    "Trae",
+    "Kiro",
+    "Antigravity IDE",
+    "Antigravity",
+];
 
 /// Scans Cline (`saoudrizwan.claude-dev`) and Roo Code (`rooveterinaryinc.roo-cline`)
 /// task history inside VS Code-family editors' `globalStorage`.

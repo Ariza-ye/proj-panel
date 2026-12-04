@@ -23,6 +23,7 @@ pub enum AgentKind {
     Trae,
     Kiro,
     Antigravity,
+    AntigravityIde,
     Cline,
     RooCode,
     IntelliJIdea,
@@ -38,7 +39,7 @@ pub enum AgentKind {
 
 impl AgentKind {
     /// Every supported agent in display order.
-    pub const ALL: [AgentKind; 28] = [
+    pub const ALL: [AgentKind; 29] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::GeminiCli,
@@ -56,6 +57,7 @@ impl AgentKind {
         Self::Trae,
         Self::Kiro,
         Self::Antigravity,
+        Self::AntigravityIde,
         Self::Cline,
         Self::RooCode,
         Self::IntelliJIdea,
@@ -69,7 +71,7 @@ impl AgentKind {
         Self::RubyMine,
     ];
 
-    /// Stable identifier used in persisted configuration.
+    /// 返回持久化标识。旧版 Antigravity IDE 沿用原标识，以保留扫描开关。
     pub fn id(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude_code",
@@ -88,7 +90,8 @@ impl AgentKind {
             Self::VsCode => "vscode",
             Self::Trae => "trae",
             Self::Kiro => "kiro",
-            Self::Antigravity => "antigravity",
+            Self::Antigravity => "antigravity_app",
+            Self::AntigravityIde => "antigravity",
             Self::Cline => "cline",
             Self::RooCode => "roo_code",
             Self::IntelliJIdea => "intellij_idea",
@@ -123,6 +126,7 @@ impl AgentKind {
             Self::Trae => "Trae",
             Self::Kiro => "Kiro",
             Self::Antigravity => "Antigravity",
+            Self::AntigravityIde => "Antigravity IDE",
             Self::Cline => "Cline",
             Self::RooCode => "Roo Code",
             Self::IntelliJIdea => "IntelliJ IDEA",
@@ -157,6 +161,7 @@ impl AgentKind {
             Self::Trae => "Trae",
             Self::Kiro => "Kiro",
             Self::Antigravity => "Antigravity",
+            Self::AntigravityIde => "Antigravity IDE",
             Self::Cline => "Cline",
             Self::RooCode => "Roo",
             Self::IntelliJIdea => "IDEA",
