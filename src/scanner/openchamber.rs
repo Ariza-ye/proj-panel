@@ -2,19 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use crate::model::{AgentKind, AgentProjectEntry};
 use crate::scanner::AgentScanner;
 use crate::scanner::paths::{
-    app_config_dir, file_mtime_secs, home_dir, normalize_path, normalize_unix_timestamp,
+    app_config_dir, dedup_key, file_mtime_secs, home_dir, normalize_path, normalize_unix_timestamp,
 };
 
 const ARCHIVED_KEY_PREFIX: &str = "__archived__:";
+const DEFAULT_DESKTOP_LOCAL_PORT: u16 = 57123;
 
 /// Scans OpenChamber configuration (`settings.json`), per-project configs (`projects/*.json`),
 /// session folder groupings (`sessions-directories.json`), and enriches discovered projects
@@ -344,6 +345,279 @@ fn upsert_entry(
         });
 }
 
+/// Returns the configured OpenChamber desktop local server port, falling back to 57123.
+pub(crate) fn configured_local_port() -> u16 {
+    for base in openchamber_config_candidates() {
+        let settings_file = base.join("settings.json");
+        let Ok(raw) = fs::read_to_string(&settings_file) else {
+            continue;
+        };
+        let Ok(root) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(port) = root
+            .get("desktopLocalPort")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p > 0)
+        {
+            return port;
+        }
+    }
+    DEFAULT_DESKTOP_LOCAL_PORT
+}
+
+/// Finds the most recently active OpenChamber session ID for `project_dir`, preferring
+/// non-archived sessions from `message-search.sqlite` and falling back to
+/// `sessions-directories.json`.
+pub(crate) fn find_latest_session_id_for_project(project_dir: &Path) -> Option<String> {
+    let target_key = dedup_key(&normalize_path(project_dir));
+    for base in openchamber_config_candidates() {
+        if !base.is_dir() {
+            continue;
+        }
+        if let Some(id) = find_latest_session_id_in_dir(&base, &target_key) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+pub(crate) fn find_latest_session_id_in_dir(base: &Path, target_key: &str) -> Option<String> {
+    let search_db = base.join("message-search.sqlite");
+    if search_db.is_file()
+        && let Some(id) = find_latest_session_in_db(&search_db, target_key)
+    {
+        return Some(id);
+    }
+
+    let session_dirs_file = base.join("sessions-directories.json");
+    if session_dirs_file.is_file()
+        && let Some(id) = find_latest_session_in_dirs_json(&session_dirs_file, target_key)
+    {
+        return Some(id);
+    }
+
+    None
+}
+
+fn find_latest_session_in_db(db_path: &Path, target_key: &str) -> Option<String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path, flags).ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(200));
+
+    let sql_with_archived = "SELECT id, directory FROM sessions \
+        WHERE directory IS NOT NULL AND directory != '' \
+        ORDER BY (archived_at IS NOT NULL) ASC, COALESCE(synced_updated_at, created_at) DESC";
+    let sql_legacy = "SELECT id, directory FROM sessions \
+        WHERE directory IS NOT NULL AND directory != '' \
+        ORDER BY COALESCE(synced_updated_at, created_at) DESC";
+
+    let mut stmt = conn
+        .prepare(sql_with_archived)
+        .or_else(|_| conn.prepare(sql_legacy))
+        .ok()?;
+    let mut rows = stmt.query([]).ok()?;
+    while let Ok(Some(row)) = rows.next() {
+        let Ok(id) = row.get::<_, String>(0) else {
+            continue;
+        };
+        let Ok(dir) = row.get::<_, String>(1) else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if dedup_key(&normalize_path(Path::new(&dir))) == target_key {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+fn find_latest_session_in_dirs_json(path: &Path, target_key: &str) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let root = serde_json::from_str::<Value>(&raw).ok()?;
+    let folders_map = root.get("foldersMap").and_then(|v| v.as_object())?;
+
+    let mut best_active: Option<(i64, String)> = None;
+    let mut best_archived: Option<(i64, String)> = None;
+
+    for (raw_key, folders_val) in folders_map {
+        let (is_archived, dir_str) = match raw_key.strip_prefix(ARCHIVED_KEY_PREFIX) {
+            Some(stripped) => (true, stripped),
+            None => (false, raw_key.as_str()),
+        };
+        if dedup_key(&normalize_path(Path::new(dir_str))) != target_key {
+            continue;
+        }
+        let Some(folders) = folders_val.as_array() else {
+            continue;
+        };
+        for folder in folders {
+            let Some(session_ids) = folder.get("sessionIds").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            let Some(last_id) = session_ids
+                .iter()
+                .rev()
+                .filter_map(|v| v.as_str().map(str::trim))
+                .find(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let ts = folder
+                .get("updatedAt")
+                .or_else(|| folder.get("createdAt"))
+                .and_then(|v| v.as_i64())
+                .and_then(normalize_unix_timestamp)
+                .unwrap_or(0);
+            let slot = if is_archived {
+                &mut best_archived
+            } else {
+                &mut best_active
+            };
+            if slot.as_ref().is_none_or(|(best_ts, _)| ts >= *best_ts) {
+                *slot = Some((ts, last_id.to_string()));
+            }
+        }
+    }
+
+    best_active.or(best_archived).map(|(_, id)| id)
+}
+
+/// Ensures `project_dir` is registered and marked active in OpenChamber's `settings.json`
+/// so a cold launch opens directly into that project.
+pub(crate) fn ensure_active_project_in_settings(project_dir: &Path) -> std::io::Result<()> {
+    let candidates = openchamber_config_candidates();
+    let base = candidates
+        .iter()
+        .find(|dir| dir.join("settings.json").is_file())
+        .or_else(|| candidates.iter().find(|dir| dir.is_dir()))
+        .or_else(|| candidates.first())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "OpenChamber config directory not found",
+            )
+        })?;
+    fs::create_dir_all(base)?;
+    upsert_active_project_in_settings_file(&base.join("settings.json"), project_dir)
+}
+
+pub(crate) fn upsert_active_project_in_settings_file(
+    settings_file: &Path,
+    project_dir: &Path,
+) -> std::io::Result<()> {
+    let norm = normalize_path(project_dir);
+    let norm_str = norm.to_string_lossy().into_owned();
+    let target_key = dedup_key(&norm);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut root = if settings_file.is_file() {
+        let raw = fs::read_to_string(settings_file)?;
+        serde_json::from_str::<Value>(&raw).map_err(|err| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
+        })?
+    } else {
+        Value::Object(Map::new())
+    };
+
+    let Some(obj) = root.as_object_mut() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "OpenChamber settings.json root is not an object",
+        ));
+    };
+
+    let projects_entry = obj
+        .entry("projects".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !projects_entry.is_array() {
+        *projects_entry = Value::Array(Vec::new());
+    }
+    let projects = projects_entry.as_array_mut().expect("projects is an array");
+
+    let mut project_id = None;
+    for item in projects.iter_mut() {
+        let Some(item_obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(path_str) = item_obj.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if dedup_key(&normalize_path(Path::new(path_str))) == target_key {
+            let id = item_obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| encode_project_id(&norm_str));
+            item_obj.insert("id".to_string(), Value::String(id.clone()));
+            item_obj.insert("lastOpenedAt".to_string(), json!(now_ms));
+            project_id = Some(id);
+            break;
+        }
+    }
+
+    let active_id = match project_id {
+        Some(id) => id,
+        None => {
+            let id = encode_project_id(&norm_str);
+            projects.push(json!({
+                "id": id,
+                "path": norm_str,
+                "addedAt": now_ms,
+                "lastOpenedAt": now_ms,
+            }));
+            id
+        }
+    };
+
+    obj.insert("activeProjectId".to_string(), Value::String(active_id));
+    obj.insert("lastDirectory".to_string(), Value::String(norm_str));
+
+    let serialized = serde_json::to_string_pretty(&root)
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
+    let tmp_path = settings_file.with_extension(format!("json.tmp.{}", std::process::id()));
+    fs::write(&tmp_path, serialized)?;
+    if let Err(err) = fs::rename(&tmp_path, settings_file) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Encodes a filesystem path into OpenChamber's `path_<base64url>` project identifier.
+fn encode_project_id(path: &str) -> String {
+    format!("path_{}", encode_base64url(path.as_bytes()))
+}
+
+fn encode_base64url(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        }
+    }
+    out
+}
+
 /// Decodes OpenChamber's `path_<base64url>` project identifier back to a filesystem path.
 fn decode_project_id_path(id: &str) -> Option<PathBuf> {
     let encoded = id.strip_prefix("path_")?;
@@ -488,5 +762,76 @@ mod tests {
         assert!(by_path.contains_key(&PathBuf::from("/Users/demo/recent")));
         assert!(by_path.contains_key(&PathBuf::from("/Users/demo/config")));
         assert!(by_path.contains_key(&PathBuf::from("/Users/demo/legacy")));
+    }
+
+    #[test]
+    fn encodes_and_decodes_project_id_round_trip() {
+        let path = "/Users/ariza/work_space/项目/demo";
+        let id = encode_project_id(path);
+        assert!(id.starts_with("path_"));
+        assert!(!id.contains('='));
+        assert_eq!(decode_project_id_path(&id), Some(PathBuf::from(path)));
+    }
+
+    #[test]
+    fn finds_latest_non_archived_session_and_updates_settings() {
+        let tmp = tempdir().unwrap();
+
+        let db_path = tmp.path().join("message-search.sqlite");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                directory TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                synced_updated_at INTEGER,
+                archived_at INTEGER
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, directory, created_at, synced_updated_at, archived_at) VALUES
+                ('ses_archived_newer', '/Users/demo/app', 1770000000000, 1770009999000, 1770009999500),
+                ('ses_active_latest', '/Users/demo/app', 1770000100000, 1770000800000, NULL),
+                ('ses_active_older', '/Users/demo/app', 1770000000000, 1770000500000, NULL)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let key = dedup_key(&normalize_path(Path::new("/Users/demo/app")));
+        assert_eq!(
+            find_latest_session_id_in_dir(tmp.path(), &key).as_deref(),
+            Some("ses_active_latest")
+        );
+
+        let settings_file = tmp.path().join("settings.json");
+        fs::write(&settings_file, r#"{"desktopLocalPort": 57123, "projects": []}"#).unwrap();
+        upsert_active_project_in_settings_file(&settings_file, Path::new("/Users/demo/new-proj"))
+            .unwrap();
+
+        let updated: Value =
+            serde_json::from_str(&fs::read_to_string(&settings_file).unwrap()).unwrap();
+        let expected_id = encode_project_id("/Users/demo/new-proj");
+        assert_eq!(
+            updated.get("activeProjectId").and_then(|v| v.as_str()),
+            Some(expected_id.as_str())
+        );
+        assert_eq!(
+            updated.get("lastDirectory").and_then(|v| v.as_str()),
+            Some("/Users/demo/new-proj")
+        );
+        assert_eq!(
+            updated.get("desktopLocalPort").and_then(|v| v.as_u64()),
+            Some(57123)
+        );
+        assert_eq!(
+            updated
+                .get("projects")
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(1)
+        );
     }
 }

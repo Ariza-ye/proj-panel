@@ -1153,8 +1153,18 @@ impl ProjectWindow {
             .font_weight(FontWeight::NORMAL);
         let view_menu = SidebarMenu::new()
             .child(
-                SidebarMenuItem::new(tr!("项目列表", "Projects"))
+                SidebarMenuItem::new(tr!("活跃度概览", "Activity overview"))
                     .label_style(workspace_label_style.clone())
+                    .icon(IconName::ChartPie)
+                    .active(self.active_view == ActiveView::Activity)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_view = ActiveView::Activity;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                SidebarMenuItem::new(tr!("项目列表", "Projects"))
+                    .label_style(workspace_label_style)
                     .icon(IconName::FolderOpen)
                     .active(
                         self.active_view == ActiveView::Projects && self.selected_agent.is_none(),
@@ -1170,16 +1180,6 @@ impl ProjectWindow {
                         if this.selected_agent.take().is_some() {
                             this.rebuild_filtered(true);
                         }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                SidebarMenuItem::new(tr!("活跃度概览", "Activity overview"))
-                    .label_style(workspace_label_style)
-                    .icon(IconName::ChartPie)
-                    .active(self.active_view == ActiveView::Activity)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_view = ActiveView::Activity;
                         cx.notify();
                     })),
             );
@@ -2249,13 +2249,13 @@ impl ProjectWindow {
                     .min_w_0()
                     .gap_4()
                     .p_4()
+                    .child(self.render_heatmap_group(cx))
                     .child(
                         GroupBox::new()
                             .outline()
                             .title(tr!("Agent 项目分布", "Projects by Agent"))
                             .child(agent_rows),
                     )
-                    .child(self.render_heatmap_group(cx))
                     .child(
                         GroupBox::new()
                             .outline()

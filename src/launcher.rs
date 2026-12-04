@@ -314,6 +314,8 @@ pub enum LaunchStrategy {
     /// to avoid duplicate projects from `open -a Macterm.app <dir>`.
     #[cfg(target_os = "macos")]
     MacMactermApp(PathBuf),
+    /// OpenChamber desktop app, launched via `openchamber://` deep links or cold-start settings.
+    OpenChamberApp(PathBuf),
     /// Direct binary execution.
     CliCommand {
         program: PathBuf,
@@ -516,6 +518,12 @@ pub fn open_project_with(launcher: &DetectedLauncher, project_dir: &Path) -> std
             let app_path = app_path.clone();
             let dir = project_dir.to_path_buf();
             std::thread::spawn(move || open_in_macterm(&app_path, &dir));
+            Ok(())
+        }
+        LaunchStrategy::OpenChamberApp(target) => {
+            let target = target.clone();
+            let dir = project_dir.to_path_buf();
+            std::thread::spawn(move || open_in_openchamber(&target, &dir));
             Ok(())
         }
         LaunchStrategy::CliCommand {
@@ -816,9 +824,9 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::OpenCodeApp => {
             find_macos_app_exact(bundles, &["OpenCode.app"]).map(LaunchStrategy::MacOpenApp)
         }
-        LauncherKind::OpenChamberApp => {
-            find_macos_app_exact(bundles, &["OpenChamber.app"]).map(LaunchStrategy::MacOpenApp)
-        }
+        LauncherKind::OpenChamberApp => find_macos_app_exact(bundles, &["OpenChamber.app"])
+            .or_else(|| find_macos_app_by_bundle_id(bundles, &["dev.openchamber.desktop"]))
+            .map(LaunchStrategy::OpenChamberApp),
         LauncherKind::T3Code => find_macos_cli_fallback(&["t3"]).map(t3_code_strategy),
         LauncherKind::WorkBuddy => find_macos_app_exact(bundles, &["WorkBuddy.app"])
             .or_else(|| find_macos_app_by_bundle_id(bundles, &["com.tencent.workbuddy.mac"]))
@@ -996,6 +1004,70 @@ fn open_in_macterm(app_path: &Path, project_dir: &Path) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// Opens `project_dir` in OpenChamber without passing a filesystem path directly to LaunchServices
+/// (OpenChamber does not register `CFBundleDocumentTypes` and ignores directory CLI arguments).
+///
+/// - When OpenChamber is not running, updates `settings.json` (`projects`, `activeProjectId`,
+///   `lastDirectory`) so the cold launch opens into `project_dir`.
+/// - When a known session exists for `project_dir`, dispatches `openchamber://session/<id>` so
+///   both running and cold-launched instances switch directly to that project session.
+/// - Otherwise focuses a running instance via `openchamber://focus` or cold-launches the app.
+fn open_in_openchamber(target: &Path, project_dir: &Path) {
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    use crate::scanner::openchamber::{
+        configured_local_port, ensure_active_project_in_settings,
+        find_latest_session_id_for_project,
+    };
+
+    let port = configured_local_port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let is_running = TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok();
+
+    if !is_running {
+        let _ = ensure_active_project_in_settings(project_dir);
+    }
+
+    let deep_link = match find_latest_session_id_for_project(project_dir) {
+        Some(session_id) => Some(format!("openchamber://session/{session_id}")),
+        None if is_running => Some("openchamber://focus".to_string()),
+        None => None,
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("open");
+        cmd.arg("-a").arg(target);
+        if let Some(url) = &deep_link {
+            cmd.arg(url);
+        }
+        let _ = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut cmd = Command::new(target);
+        if let Some(url) = &deep_link {
+            cmd.arg(url);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = cmd.spawn();
+    }
 }
 
 /// Extracts the project UUID matching `target_key` from `macterm project list --json` output.
@@ -1228,7 +1300,18 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
             simple_cli(&[], extra)
         }
         LauncherKind::OpenCodeApp => simple_cli(&["OpenCode.exe"], Vec::new()),
-        LauncherKind::OpenChamberApp => simple_cli(&["OpenChamber.exe"], Vec::new()),
+        LauncherKind::OpenChamberApp => {
+            let mut extra = Vec::new();
+            if let Some(d) = &local_app_data {
+                extra.push(d.join("Programs/OpenChamber/OpenChamber.exe"));
+            }
+            if let Some(d) = &program_files {
+                extra.push(d.join("OpenChamber/OpenChamber.exe"));
+            }
+            find_in_path(&["OpenChamber.exe"])
+                .or_else(|| extra.into_iter().find(|p| p.is_file()))
+                .map(LaunchStrategy::OpenChamberApp)
+        }
         LauncherKind::T3Code => find_in_path(&["t3.exe", "t3.cmd"]).map(t3_code_strategy),
         LauncherKind::WorkBuddy | LauncherKind::WorkBuddyAi => {
             let (name, executable) = match kind {
@@ -1380,7 +1463,9 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
         LauncherKind::CodexApp => simple_cli(&["codex-desktop"]),
         LauncherKind::ClaudeDesktop => simple_cli(&["claude-desktop"]),
         LauncherKind::OpenCodeApp => simple_cli(&["opencode-desktop"]),
-        LauncherKind::OpenChamberApp => simple_cli(&["openchamber"]),
+        LauncherKind::OpenChamberApp => {
+            find_in_path(&["openchamber"]).map(LaunchStrategy::OpenChamberApp)
+        }
         LauncherKind::T3Code => find_in_path(&["t3"])
             .or_else(|| {
                 dirs::home_dir()
