@@ -34,6 +34,8 @@ use gpui_kit::{
     div, prelude::*, px, rems, uniform_list,
 };
 
+#[cfg(target_os = "macos")]
+use crate::app_icon::apply_dock_visibility;
 use crate::app_icon::apply_dock_icon;
 use crate::config::{AppConfig, DEFAULT_UI_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_UI_FONT_SIZE};
 use crate::i18n::{self, Language};
@@ -392,6 +394,20 @@ impl ProjectWindow {
     fn apply_and_save_typography(&self, window: &mut Window, cx: &mut Context<Self>) {
         apply_ui_typography(&self.app_config, cx);
         self.save_config_or_notify(window, cx);
+    }
+
+    /// 切换 macOS Dock 栏图标的显示状态并保存配置。
+    #[cfg(target_os = "macos")]
+    fn set_hide_dock_icon(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_config.hide_dock_icon == hidden {
+            return;
+        }
+        self.app_config.hide_dock_icon = hidden;
+        self.save_config_or_notify(window, cx);
+        apply_dock_visibility(hidden, cx.theme().is_dark());
+        cx.activate(true);
+        window.activate_window();
+        cx.notify();
     }
 
     /// 切换并保存界面语言，刷新依赖语言的内容。
@@ -2407,8 +2423,13 @@ struct SettingsPanel {
 }
 
 impl SettingsPanel {
-    /// 渲染语言切换、字号调节和系统字体选择。
-    fn render_general(&self, font_size: u8, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 渲染语言切换、字号调节、系统字体选择及平台专属常规选项。
+    fn render_general(
+        &self,
+        font_size: u8,
+        #[cfg(target_os = "macos")] hide_dock_icon: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut language_buttons = h_flex().gap_2();
         for language in Language::ALL {
             let button = Button::new(SharedString::from(format!("lang-{}", language.index())))
@@ -2466,7 +2487,7 @@ impl SettingsPanel {
         }
 
         let font_label = tr!("文字字体", "Font family");
-        v_flex()
+        let general = v_flex()
             .w_full()
             .gap_4()
             .child(
@@ -2490,7 +2511,45 @@ impl SettingsPanel {
                         .cleanable(true)
                         .w_full(),
                 ),
-            )
+            );
+
+        #[cfg(target_os = "macos")]
+        let general = general.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(tr!("隐藏 Dock 栏图标", "Hide Dock icon"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!(
+                                    "隐藏后仍可通过顶部菜单栏托盘图标打开",
+                                    "Still accessible from the menu bar tray icon"
+                                )),
+                        ),
+                )
+                .child(
+                    Switch::new("switch-hide-dock-icon")
+                        .small()
+                        .checked(hide_dock_icon)
+                        .on_change(cx.listener(|this, checked: &bool, window, cx| {
+                            let checked = *checked;
+                            this.with_parent(cx, |panel, pcx| {
+                                panel.set_hide_dock_icon(checked, window, pcx)
+                            });
+                        })),
+                ),
+        );
+
+        general
     }
 
     /// 更新主窗口状态并刷新设置面板。
@@ -2512,7 +2571,7 @@ impl Render for SettingsPanel {
         let Some(parent) = self.parent.upgrade() else {
             return div().into_any_element();
         };
-        let (enabled_flags, mut hidden, font_size) = {
+        let (enabled_flags, mut hidden, font_size, hide_dock_icon) = {
             let panel = parent.read(cx);
             let flags: Vec<(AgentKind, bool)> = AgentKind::ALL
                 .iter()
@@ -2524,8 +2583,15 @@ impl Render for SettingsPanel {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            (flags, hidden, panel.app_config.effective_ui_font_size())
+            (
+                flags,
+                hidden,
+                panel.app_config.effective_ui_font_size(),
+                panel.app_config.hide_dock_icon,
+            )
         };
+        #[cfg(not(target_os = "macos"))]
+        let _ = hide_dock_icon;
         hidden.sort_by(|a, b| a.1.cmp(&b.1));
         let content_font_size = px(f32::from(font_size));
 
@@ -2617,7 +2683,14 @@ impl Render for SettingsPanel {
         }
 
         let content = match self.tab {
-            0 => self.render_general(font_size, cx).into_any_element(),
+            0 => self
+                .render_general(
+                    font_size,
+                    #[cfg(target_os = "macos")]
+                    hide_dock_icon,
+                    cx,
+                )
+                .into_any_element(),
             1 => v_flex()
                 .w_full()
                 .gap_2()

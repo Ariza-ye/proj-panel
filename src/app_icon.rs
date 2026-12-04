@@ -76,6 +76,33 @@ pub fn apply_dock_icon(is_dark: bool) {
 #[cfg(not(target_os = "macos"))]
 pub fn apply_dock_icon(_is_dark: bool) {}
 
+/// 控制 macOS Dock 栏图标的显示或隐藏，必须在主线程调用。
+#[cfg(target_os = "macos")]
+pub fn apply_dock_visibility(hidden: bool, is_dark: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let policy = if hidden {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    };
+    if app.activationPolicy() != policy {
+        app.setActivationPolicy(policy);
+    }
+    if !hidden {
+        apply_dock_icon(is_dark);
+    }
+}
+
+/// 非 macOS 平台的空实现占位。
+#[cfg(not(target_os = "macos"))]
+pub fn apply_dock_visibility(_hidden: bool, _is_dark: bool) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

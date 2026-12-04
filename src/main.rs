@@ -80,7 +80,8 @@ fn main() {
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         cx.set_app_identity(APP_ID, APP_NAME);
-        app_icon::apply_dock_icon(cx.theme().is_dark());
+        let app_config = config::AppConfig::load();
+        app_icon::apply_dock_visibility(app_config.hide_dock_icon, cx.theme().is_dark());
 
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -89,7 +90,6 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &RefreshProjects, cx| refresh_projects(cx));
-        let app_config = config::AppConfig::load();
         i18n::set_current(app_config.language);
         apply_ui_typography(&app_config, cx);
         apply_app_menus(cx);

@@ -37,6 +37,9 @@ pub struct AppConfig {
     /// 界面字体族名称，未设置时跟随系统。
     #[serde(default)]
     pub ui_font_family: Option<String>,
+    /// 是否在 macOS 下隐藏 Dock 栏图标。
+    #[serde(default)]
+    pub hide_dock_icon: bool,
 }
 
 impl AppConfig {
@@ -242,5 +245,19 @@ mod tests {
         assert!(loaded.unhide_project_key(&key));
         assert!(loaded.set_agent_enabled(AgentKind::Codex, true));
         assert!(loaded.hidden_projects.is_empty() && loaded.disabled_agents.is_empty());
+    }
+
+    #[test]
+    fn persists_hide_dock_icon_setting() {
+        let tmp = tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.json");
+
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.hide_dock_icon);
+        cfg.hide_dock_icon = true;
+        cfg.save_to(&cfg_path).unwrap();
+
+        let loaded = AppConfig::load_from(&cfg_path);
+        assert!(loaded.hide_dock_icon);
     }
 }
