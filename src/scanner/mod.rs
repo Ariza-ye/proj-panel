@@ -8,6 +8,7 @@ pub mod jetbrains;
 pub mod macterm;
 pub mod openchamber;
 pub mod opencode;
+pub mod openidea;
 pub mod paths;
 pub mod t3_code;
 pub mod vscode_family;
@@ -59,6 +60,7 @@ impl ScannerRegistry {
                 Box::new(workbuddy::WorkBuddyScanner::DOMESTIC),
                 Box::new(workbuddy::WorkBuddyScanner::INTERNATIONAL),
                 Box::new(zed::ZedScanner),
+                Box::new(openidea::OpenIdeaScanner),
                 Box::new(vscode_family::VsCodeFamilyScanner::cursor()),
                 Box::new(vscode_family::VsCodeFamilyScanner::windsurf()),
                 Box::new(vscode_family::VsCodeFamilyScanner::vscode()),

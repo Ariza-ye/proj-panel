@@ -1126,6 +1126,7 @@ pub fn agent_color_name(agent: AgentKind) -> ColorName {
         AgentKind::Macterm => ColorName::Blue,
         AgentKind::WorkBuddy | AgentKind::WorkBuddyAi => ColorName::Teal,
         AgentKind::Zed => ColorName::Sky,
+        AgentKind::OpenIdea => ColorName::Blue,
         AgentKind::Cursor => ColorName::Cyan,
         AgentKind::Windsurf => ColorName::Teal,
         AgentKind::VsCode => ColorName::Indigo,

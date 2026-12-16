@@ -26,6 +26,7 @@ ProjPanel is a cross-platform desktop workspace and system tray utility built wi
 | Macterm | Saved local projects and workspace pane metadata in `~/Library/Application Support/Macterm/projects.json` and `workspaces_v3.json` on macOS (read-only) |
 | WorkBuddy / WorkBuddy AI | Registered workspaces and session metadata in `~/.workbuddy/workbuddy.db` and `~/.workbuddy-ai/workbuddy.db` (read-only SQLite) |
 | Antigravity | Registered desktop app projects in `~/.gemini/config/projects/*.json` and non-CLI conversation metadata in `~/.gemini/antigravity/conversation_summaries.db` (read-only SQLite) |
+| OpenIDEA | Recent project paths, names and last opened times from `ai.l0ng.openidea/recent.json` |
 | Zed | The `workspaces` table in `Zed/db/0-stable/db.sqlite` and equivalent databases for other release channels (read-only SQLite) |
 | Cursor / Windsurf / VS Code / Trae / Kiro / Antigravity IDE | `User/workspaceStorage/*/workspace.json` for each editor |
 | Cline / Roo Code | `User/globalStorage/*/state/taskHistory.json` in VS Code-based editors |

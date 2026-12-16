@@ -17,6 +17,7 @@ pub enum AgentKind {
     WorkBuddy,
     WorkBuddyAi,
     Zed,
+    OpenIdea,
     Cursor,
     Windsurf,
     VsCode,
@@ -39,7 +40,7 @@ pub enum AgentKind {
 
 impl AgentKind {
     /// Every supported agent in display order.
-    pub const ALL: [AgentKind; 29] = [
+    pub const ALL: [AgentKind; 30] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::GeminiCli,
@@ -51,6 +52,7 @@ impl AgentKind {
         Self::WorkBuddy,
         Self::WorkBuddyAi,
         Self::Zed,
+        Self::OpenIdea,
         Self::Cursor,
         Self::Windsurf,
         Self::VsCode,
@@ -85,6 +87,7 @@ impl AgentKind {
             Self::WorkBuddy => "workbuddy",
             Self::WorkBuddyAi => "workbuddy_ai",
             Self::Zed => "zed",
+            Self::OpenIdea => "openidea",
             Self::Cursor => "cursor",
             Self::Windsurf => "windsurf",
             Self::VsCode => "vscode",
@@ -120,6 +123,7 @@ impl AgentKind {
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Zed => "Zed",
+            Self::OpenIdea => "OpenIDEA",
             Self::Cursor => "Cursor",
             Self::Windsurf => "Windsurf",
             Self::VsCode => "VS Code",
@@ -155,6 +159,7 @@ impl AgentKind {
             Self::WorkBuddy => "WorkBuddy",
             Self::WorkBuddyAi => "WorkBuddy AI",
             Self::Zed => "Zed",
+            Self::OpenIdea => "OpenIDEA",
             Self::Cursor => "Cursor",
             Self::Windsurf => "Windsurf",
             Self::VsCode => "VS Code",

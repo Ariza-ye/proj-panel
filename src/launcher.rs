@@ -24,6 +24,7 @@ pub enum LauncherKind {
     AntigravityIde,
     Zed,
     IntelliJIdea,
+    OpenIdea,
     PyCharm,
     WebStorm,
     GoLand,
@@ -60,6 +61,7 @@ impl LauncherKind {
         Self::Zed,
         Self::VsCode,
         Self::IntelliJIdea,
+        Self::OpenIdea,
         Self::Trae,
         Self::Cursor,
         Self::Windsurf,
@@ -102,6 +104,7 @@ impl LauncherKind {
             Self::AntigravityIde => "antigravity-ide",
             Self::Zed => "zed",
             Self::IntelliJIdea => "intellij-idea",
+            Self::OpenIdea => "openidea",
             Self::PyCharm => "pycharm",
             Self::WebStorm => "webstorm",
             Self::GoLand => "goland",
@@ -140,6 +143,7 @@ impl LauncherKind {
             Self::AntigravityIde => "Antigravity IDE",
             Self::Zed => "Zed",
             Self::IntelliJIdea => "IntelliJ IDEA",
+            Self::OpenIdea => "OpenIDEA",
             Self::PyCharm => "PyCharm",
             Self::WebStorm => "WebStorm",
             Self::GoLand => "GoLand",
@@ -191,6 +195,7 @@ impl LauncherKind {
             Self::AntigravityIde => "Agy IDE",
             Self::Zed => "Zed",
             Self::IntelliJIdea => "IDEA",
+            Self::OpenIdea => "OpenIDEA",
             Self::PyCharm => "PyCharm",
             Self::WebStorm => "WebStorm",
             Self::GoLand => "GoLand",
@@ -229,6 +234,7 @@ impl LauncherKind {
             | Self::AntigravityIde
             | Self::Zed
             | Self::IntelliJIdea
+            | Self::OpenIdea
             | Self::PyCharm
             | Self::WebStorm
             | Self::GoLand
@@ -267,6 +273,7 @@ impl LauncherKind {
             Self::AntigravityIde => Some(AgentKind::AntigravityIde),
             Self::Zed => Some(AgentKind::Zed),
             Self::IntelliJIdea => Some(AgentKind::IntelliJIdea),
+            Self::OpenIdea => Some(AgentKind::OpenIdea),
             Self::PyCharm => Some(AgentKind::PyCharm),
             Self::WebStorm => Some(AgentKind::WebStorm),
             Self::GoLand => Some(AgentKind::GoLand),
@@ -791,6 +798,10 @@ fn detect_macos_launcher(kind: LauncherKind, bundles: &[AppBundleEntry]) -> Opti
         LauncherKind::IntelliJIdea => find_macos_app_prefix(bundles, &["IntelliJ IDEA"])
             .map(LaunchStrategy::MacOpenApp)
             .or_else(|| cli_fallback(&["idea"], Vec::new(), true, false)),
+        LauncherKind::OpenIdea => find_macos_app_exact(bundles, &["OpenIDEA.app"])
+            .or_else(|| find_macos_app_by_bundle_id(bundles, &["ai.l0ng.openidea"]))
+            .map(LaunchStrategy::MacOpenApp)
+            .or_else(|| cli_fallback(&["openidea"], Vec::new(), true, false)),
         LauncherKind::PyCharm => find_macos_app_prefix(bundles, &["PyCharm"])
             .map(LaunchStrategy::MacOpenApp)
             .or_else(|| cli_fallback(&["pycharm"], Vec::new(), true, false)),
@@ -1258,6 +1269,7 @@ fn detect_windows_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
             })
         }
         LauncherKind::Zed => simple_cli(&["zed.exe", "zed"], Vec::new()),
+        LauncherKind::OpenIdea => simple_cli(&["openidea.exe", "openidea"], Vec::new()),
         LauncherKind::IntelliJIdea => {
             simple_cli(&["idea64.exe", "idea.cmd", "idea.bat"], Vec::new())
         }
@@ -1447,6 +1459,7 @@ fn detect_linux_launcher(kind: LauncherKind) -> Option<LaunchStrategy> {
                 set_current_dir: false,
             }),
         LauncherKind::Zed => simple_cli(&["zed", "zeditor"]),
+        LauncherKind::OpenIdea => simple_cli(&["openidea"]),
         LauncherKind::IntelliJIdea => {
             simple_cli(&["idea", "intellij-idea-ultimate", "intellij-idea-community"])
         }
