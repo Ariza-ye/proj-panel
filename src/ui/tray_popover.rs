@@ -609,9 +609,7 @@ impl TrayPopover {
                         .on_click(move |_, window, cx| {
                             if let Some(view) = view_copy.upgrade() {
                                 view.update(cx, |this, cx| {
-                                    let cb = this.callbacks.on_copy_path.clone();
-                                    this.dismiss(window);
-                                    cb(path_copy.clone(), cx);
+                                    this.copy_path_and_dismiss(&path_copy, window, cx);
                                 });
                             }
                         }),
@@ -642,6 +640,18 @@ impl TrayPopover {
         Some(div().flex_none().child(split))
     }
 
+    /// 复制完整项目路径，按钮和菜单共用相同的收起逻辑。
+    fn copy_path_and_dismiss(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss(window);
+        (self.callbacks.on_copy_path)(path.to_path_buf(), cx);
+    }
+
+    /// 渲染快捷栏中的项目卡片及操作按钮。
     fn render_project_row(
         &self,
         proj_idx: usize,
@@ -652,6 +662,7 @@ impl TrayPopover {
         let cached = &self.cached_projects[proj_idx];
         let time_text = format_relative_time(proj.last_active, now_ts, &cached.fallback_date);
         let path_for_dir = proj.path.clone();
+        let path_for_copy = proj.path.clone();
 
         let mut agent_icons = h_flex().flex_none().items_center().gap_1();
         for usage in proj.agents.iter().take(MAX_ROW_AGENT_ICONS) {
@@ -730,6 +741,16 @@ impl TrayPopover {
                                         let cb = this.callbacks.on_open_in_file_manager.clone();
                                         this.dismiss(window);
                                         cb(path_for_dir.clone(), cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("pop-copy-{proj_idx}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr!("复制完整路径", "Copy full path"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.copy_path_and_dismiss(&path_for_copy, window, cx);
                                     })),
                             )
                             .when_some(self.render_open_in_button(proj, cached, cx), |row, btn| {
