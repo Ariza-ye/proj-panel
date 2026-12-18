@@ -20,16 +20,15 @@ use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarToggleButton,
 };
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme, ColorName, Icon, IconName, Side, Sizable, TitleBar, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Entity, FontWeight, MouseButton, ScrollStrategy,
-    SharedString, StyleRefinement, Subscription, Task, UniformListScrollHandle, Window, div,
-    prelude::*, px, rems, uniform_list,
+    SharedString, StyleRefinement, Subscription, Task, UniformListScrollHandle, WeakEntity, Window,
+    div, prelude::*, px, rems, uniform_list,
 };
 
 #[cfg(target_os = "macos")]
@@ -47,17 +46,20 @@ use crate::memory::{current_process_memory_bytes, format_memory_bytes, trim_proc
 use crate::model::{AgentKind, AggregatedProject, ScanReport};
 use crate::scanner::ScannerRegistry;
 use crate::scanner::paths::{dedup_key, open_in_file_manager};
-use crate::ui::icons::{AgentIcon, agent_icon, launcher_icon};
+use crate::ui::icons::{agent_icon, launcher_icon};
 use crate::ui::settings::open_settings_dialog;
 use crate::ui::theme::{
-    agent_accent, agent_color_name, apply_theme_from_config, apply_ui_typography, heat_level_color,
+    agent_accent, apply_theme_from_config, apply_ui_typography, heat_level_color,
     sync_system_appearance_if_following,
 };
 use crate::update::{
     APP_VERSION, ReleaseInfo, UpdateCheckOutcome, UpdateCheckState, check_github_latest_release,
 };
 
-const MAX_CARD_BADGES: usize = 5;
+const MAX_ROW_AGENT_ICONS: usize = 4;
+const SIDEBAR_WIDTH: f32 = 200.0;
+const DETAIL_WIDTH: f32 = 320.0;
+const PROJECT_ROW_GROUP: &str = "project-row";
 const HEATMAP_WEEKS: usize = 24;
 const HEATMAP_DAYS: usize = 7;
 const MEMORY_POLL_INTERVAL_SECS: u64 = 3;
@@ -77,21 +79,21 @@ enum SortBy {
 }
 
 impl SortBy {
-    fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Name,
-            2 => Self::AgentCount,
-            _ => Self::LastActive,
-        }
-    }
-
-    fn to_index(self) -> usize {
+    /// 工具栏与排序菜单共用同一个本地化名称。
+    fn label(self) -> &'static str {
         match self {
-            Self::LastActive => 0,
-            Self::Name => 1,
-            Self::AgentCount => 2,
+            Self::LastActive => tr!("最近活跃", "Last active"),
+            Self::Name => tr!("名称", "Name"),
+            Self::AgentCount => tr!("Agent 数", "Agent count"),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenButtonStyle {
+    Compact,
+    Row,
+    Detail,
 }
 
 /// Precomputed per-project strings and lowercase search keys derived once per scan report.
@@ -256,8 +258,8 @@ impl ProjectWindow {
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr!(
-                    "搜索项目名称、路径或 AI Agent...",
-                    "Search project name, path or AI Agent..."
+                    "搜索项目、路径或工具…",
+                    "Search projects, paths or tools…"
                 ))
                 .clean_on_escape()
         });
@@ -555,7 +557,10 @@ impl ProjectWindow {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |panel, window, cx| match result {
-                Ok(UpdateCheckOutcome::UpdateAvailable { release, checked_at }) => {
+                Ok(UpdateCheckOutcome::UpdateAvailable {
+                    release,
+                    checked_at,
+                }) => {
                     panel.app_config.last_update_check_at = Some(checked_at);
                     if let Err(err) = panel.app_config.save() {
                         eprintln!("warning: failed to persist update check timestamp: {err}");
@@ -654,10 +659,7 @@ impl ProjectWindow {
 
         self.search_input.update(cx, |input, cx| {
             input.set_placeholder(
-                tr!(
-                    "搜索项目名称、路径或 AI Agent...",
-                    "Search project name, path or AI Agent..."
-                ),
+                tr!("搜索项目、路径或工具…", "Search projects, paths or tools…"),
                 window,
                 cx,
             );
@@ -1182,15 +1184,15 @@ impl ProjectWindow {
         cx.notify();
     }
 
-    /// Renders a split button for opening an existing project in an installed editor, AI app, or terminal.
+    /// 根据可用空间渲染打开按钮，三种样式共用启动器选择和偏好逻辑。
     fn render_open_in_split_button(
         &self,
         id_prefix: &str,
         proj: &AggregatedProject,
         cached: &CachedProject,
-        detail_mode: bool,
+        style: OpenButtonStyle,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         if !proj.exists {
             return None;
         }
@@ -1206,18 +1208,21 @@ impl ProjectWindow {
         let primary_path = proj.path.clone();
         let primary_name = cached.name.clone();
         let primary_launcher = primary.clone();
-        let primary_label = if detail_mode {
-            tr_fmt!("用 {} 打开", "Open with {}", primary.kind.short_label())
-        } else {
-            primary.kind.short_label().to_string()
-        };
-
+        let label = primary.kind.short_label();
+        let detail_mode = style == OpenButtonStyle::Detail;
         let left_button = Button::new(SharedString::from(format!(
             "{id_prefix}-btn-{}-{stable_key}",
             primary.kind.id()
         )))
         .icon(launcher_icon(primary.kind, cx))
-        .label(primary_label)
+        .accessibility_label(tr_fmt!("用 {label} 打开", "Open with {label}"))
+        .map(|button| match style {
+            OpenButtonStyle::Compact => button,
+            OpenButtonStyle::Row => button.label(label),
+            OpenButtonStyle::Detail => {
+                button.label(tr_fmt!("用 {label} 打开", "Open with {label}"))
+            }
+        })
         .tooltip(tr_fmt!(
             "使用 {} 打开项目",
             "Open project with {}",
@@ -1239,7 +1244,13 @@ impl ProjectWindow {
         .button(left_button)
         .menu_accessibility_label(tr!("选择打开方式", "Choose how to open"))
         .small()
-        .outline()
+        .map(|split| {
+            if detail_mode {
+                split.outline()
+            } else {
+                split.ghost()
+            }
+        })
         .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _window, cx| {
             let Some(view_entity) = view.upgrade() else {
                 return menu;
@@ -1331,6 +1342,7 @@ impl ProjectWindow {
         )
     }
 
+    /// 标题栏仅保留应用名和全局操作。
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
 
@@ -1360,15 +1372,6 @@ impl ProjectWindow {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(cx.theme().foreground)
                                 .child("ProjPanel"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!(
-                                    "AI Agent 统一项目管理",
-                                    "Unified AI Agent project management"
-                                )),
                         ),
                 )
                 .child(
@@ -1387,11 +1390,7 @@ impl ProjectWindow {
                                         .primary()
                                         .xsmall()
                                         .icon(LucideIconName::ExternalLink)
-                                        .label(tr_fmt!(
-                                            "新版本 {}",
-                                            "Update {}",
-                                            release.tag_name
-                                        ))
+                                        .label(tr_fmt!("新版本 {}", "Update {}", release.tag_name))
                                         .tooltip(tr!(
                                             "前往 GitHub Release 下载新版本",
                                             "Open GitHub Release to download the update"
@@ -1528,125 +1527,134 @@ impl ProjectWindow {
             .side(Side::Left)
             .collapsible(SidebarCollapsible::Icon)
             .collapsed(collapsed)
-            .w(px(232.0))
+            .w(px(SIDEBAR_WIDTH))
             .child(SidebarGroup::new(tr!("工作台", "Workspace")).child(view_menu))
-            .child(SidebarGroup::new(tr!("AI Agent 筛选", "AI Agent filter")).child(agent_menu))
+            .child(SidebarGroup::new(tr!("工具筛选", "Tools")).child(agent_menu))
     }
 
-    fn render_projects_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected_project_idx = self
-            .selected_project_path
-            .as_ref()
-            .and_then(|p| self.report.projects.iter().position(|proj| &proj.path == p));
-        let missing_count = self.metrics.missing_count;
+    /// 搜索框占用剩余空间，只在筛选生效时展示可清除的条件。
+    fn render_project_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sort = self.sort_by;
         let show_missing = self.show_missing;
+        let missing_count = self.metrics.missing_count;
+        let view = cx.entity().downgrade();
+        let filter_view = view.clone();
 
-        let toolbar = h_flex()
-            .w_full()
-            .pt_4()
-            .px_4()
-            .flex_wrap()
-            .items_center()
-            .gap_x_3()
-            .gap_y_2()
-            .child(
-                div().flex_1().min_w(px(200.0)).max_w(px(440.0)).child(
-                    Input::new(&self.search_input)
-                        .small()
-                        .cleanable(true)
-                        .prefix(
-                            Icon::new(IconName::Search)
-                                .small()
-                                .text_color(cx.theme().muted_foreground),
-                        ),
-                ),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .whitespace_nowrap()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr_fmt!(
-                                "显示已失效路径 ({missing_count})",
-                                "Show missing paths ({missing_count})"
-                            )),
-                    )
-                    .child(
-                        Switch::new("switch-show-missing")
-                            .small()
-                            .checked(show_missing)
-                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                if this.show_missing != *checked {
-                                    this.show_missing = *checked;
-                                    this.rebuild_filtered(true);
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .ml_auto()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .when_some(self.selected_agent, |row, agent| {
-                        row.child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Tag::color(agent_color_name(agent)).rounded_full().child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(Icon::new(AgentIcon(agent)).xsmall())
-                                            .child(tr_fmt!(
-                                                "筛选: {}",
-                                                "Filter: {}",
-                                                agent.display_name()
-                                            )),
-                                    ),
-                                )
-                                .child(
-                                    Button::new("btn-clear-agent-filter")
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::Close)
-                                        .tooltip(tr!("清除 Agent 筛选", "Clear Agent filter"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.selected_agent = None;
+        let sort_menu = Button::new("project-sort")
+            .ghost()
+            .small()
+            .label(sort.label())
+            .dropdown_caret(true)
+            .tooltip(tr!("排序方式", "Sort by"))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                for next in [SortBy::LastActive, SortBy::Name, SortBy::AgentCount] {
+                    let view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(next.label())
+                            .checked(sort == next)
+                            .on_click(move |_, _, cx| {
+                                if let Some(panel) = view.upgrade() {
+                                    panel.update(cx, |this, cx| {
+                                        if this.sort_by != next {
+                                            this.sort_by = next;
                                             this.rebuild_filtered(true);
                                             cx.notify();
-                                        })),
-                                ),
-                        )
-                    })
-                    .child(
-                        div().flex_shrink_0().child(
-                            TabBar::new("sort-by-tabs")
-                                .segmented()
-                                .selected_index(self.sort_by.to_index())
-                                .on_click(cx.listener(|this, idx: &usize, _, cx| {
-                                    let next = SortBy::from_index(*idx);
-                                    if this.sort_by != next {
-                                        this.sort_by = next;
-                                        this.rebuild_filtered(true);
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(Tab::new().label(tr!("最近活跃", "Last active")))
-                                .child(Tab::new().label(tr!("名称", "Name")))
-                                .child(Tab::new().label(tr!("Agent 数", "Agents"))),
-                        ),
+                                        }
+                                    });
+                                }
+                            }),
+                    );
+                }
+                menu.check_side(Side::Right)
+            });
+
+        let filters = Button::new("project-filters")
+            .ghost()
+            .small()
+            .icon(LucideIconName::ListFilter)
+            .when(show_missing, |button| {
+                button.label(tr!("含失效路径", "Including missing"))
+            })
+            .tooltip(tr!("筛选项目", "Filter projects"))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let view = filter_view.clone();
+                menu.item(
+                    PopupMenuItem::new(tr_fmt!(
+                        "显示失效路径 ({missing_count})",
+                        "Show missing paths ({missing_count})"
+                    ))
+                    .checked(show_missing)
+                    .on_click(move |_, _, cx| {
+                        if let Some(panel) = view.upgrade() {
+                            panel.update(cx, |this, cx| {
+                                this.show_missing = !this.show_missing;
+                                this.rebuild_filtered(true);
+                                cx.notify();
+                            });
+                        }
+                    }),
+                )
+                .check_side(Side::Right)
+            });
+
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py_3()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div().flex_1().min_w(px(180.0)).child(
+                    Input::new(&self.search_input).cleanable(true).prefix(
+                        Icon::new(IconName::Search)
+                            .small()
+                            .text_color(cx.theme().muted_foreground),
                     ),
-            );
+                ),
+            )
+            .when_some(self.selected_agent, |row, agent| {
+                row.child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .child(agent_icon(agent, cx).small())
+                        .child(agent.display_name())
+                        .child(
+                            Button::new("btn-clear-agent-filter")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip(tr!("清除工具筛选", "Clear tool filter"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.selected_agent = None;
+                                    this.rebuild_filtered(true);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .child(filters)
+            .child(sort_menu)
+    }
+
+    /// 列表保持等高虚拟滚动，窄窗口打开详情时为项目名称让出空间。
+    fn render_projects_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected_project_idx = self.selected_project_path.as_ref().and_then(|path| {
+            self.filtered_indices
+                .iter()
+                .copied()
+                .find(|&idx| &self.report.projects[idx].path == path)
+        });
+        let toolbar = self.render_project_toolbar(cx);
 
         let list_area = if self.filtered_indices.is_empty() {
             let has_filter = !self.query.trim().is_empty() || self.selected_agent.is_some();
@@ -1706,25 +1714,35 @@ impl ProjectWindow {
             let item_count = self.filtered_indices.len();
             let now_ts = Utc::now().timestamp();
 
-            // Virtualized list renders only the visible subset of uniform-height cards.
-            // Reserve 16px on the right so cards do not collide with the overlay scrollbar.
+            // 按窗口和字号切换紧凑模式，侧栏折叠时预留图标栏宽度。
+            let sidebar_width = if self.sidebar_collapsed {
+                48.0
+            } else {
+                SIDEBAR_WIDTH
+            };
+            let detail_width = if selected_project_idx.is_some() {
+                DETAIL_WIDTH
+            } else {
+                0.0
+            };
+            let list_width = f32::from(window.viewport_size().width) - sidebar_width - detail_width;
+            let compact = list_width < 26.0 * f32::from(window.rem_size());
             let list = uniform_list(
                 "projects-uniform-list",
                 item_count,
-                cx.processor(move |this, visible_range: Range<usize>, _window, cx| {
+                cx.processor(move |this, visible_range: Range<usize>, window, cx| {
                     let mut items = Vec::with_capacity(visible_range.len());
                     for filtered_pos in visible_range {
                         if let Some(&proj_idx) = this.filtered_indices.get(filtered_pos) {
-                            items.push(this.render_project_card(proj_idx, now_ts, cx));
+                            items.push(
+                                this.render_project_row(proj_idx, now_ts, compact, window, cx),
+                            );
                         }
                     }
                     items
                 }),
             )
             .size_full()
-            .pl_4()
-            .pr_4()
-            .pb_2()
             .track_scroll(&self.list_scroll_handle);
 
             div()
@@ -1737,282 +1755,300 @@ impl ProjectWindow {
                 .into_any_element()
         };
 
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .gap_3()
-            .child(toolbar)
+        v_flex().flex_1().min_h_0().w_full().child(toolbar).child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(list_area),
+                )
+                .when_some(selected_project_idx, |row, proj_idx| {
+                    row.child(self.render_project_detail(proj_idx, window, cx))
+                }),
+        )
+    }
+
+    /// 列表和详情共用目录打开逻辑，统一反馈成功或失败。
+    fn open_directory(path: &Path, window: &mut Window, cx: &mut App) {
+        let message = match open_in_file_manager(path) {
+            Ok(()) => Notification::success(tr!("已打开目录", "Directory opened")),
+            Err(err) => Notification::error(tr_fmt!(
+                "打开目录失败：{err}",
+                "Failed to open directory: {err}"
+            )),
+        };
+        window.push_notification(message, cx);
+    }
+
+    /// 复制未省略的绝对路径。
+    fn copy_project_path(path: &str, window: &mut Window, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned()));
+        window.push_notification(
+            Notification::success(tr!("已复制完整路径", "Full path copied")),
+            cx,
+        );
+    }
+
+    /// 两处菜单共用重命名入口，打开右侧编辑框并将焦点移入输入框。
+    fn rename_menu_item(view: WeakEntity<Self>, path: PathBuf) -> PopupMenuItem {
+        PopupMenuItem::new(tr!("自定义项目名称", "Custom project name"))
+            .icon(Icon::new(LucideIconName::Pencil))
+            .on_click(move |_, window, cx| {
+                if let Some(panel) = view.upgrade() {
+                    panel.update(cx, |this, cx| this.begin_rename(path.clone(), window, cx));
+                }
+            })
+    }
+
+    /// 行内菜单在悬停时出现，展开后保持可见，避免鼠标移向菜单时中断操作。
+    fn render_row_menu(
+        &self,
+        proj: &AggregatedProject,
+        cached: &CachedProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let key = &cached.stable_key;
+        let open = window.use_keyed_state(
+            SharedString::from(format!("row-menu-open-{key}")),
+            cx,
+            |_, _| false,
+        );
+        let path = proj.path.clone();
+        let full_path = cached.full_path.clone();
+        let exists = proj.exists;
+        let view = cx.entity().downgrade();
+        div()
+            .id(SharedString::from(format!("row-actions-{key}")))
+            .flex_none()
+            .when(!*open.read(cx), |slot| {
+                slot.invisible()
+                    .group_hover(PROJECT_ROW_GROUP, |s| s.visible())
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(list_area),
-                    )
-                    .when_some(selected_project_idx, |row, proj_idx| {
-                        row.child(div().h_full().pb_4().child(Separator::vertical()))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .pl_3()
-                                    .pr_4()
-                                    .pb_4()
-                                    .child(self.render_project_detail(proj_idx, cx)),
-                            )
+                Button::new("more")
+                    .ghost()
+                    .xsmall()
+                    .icon(LucideIconName::Ellipsis)
+                    .tooltip(tr!("更多操作", "More actions"))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                        if exists {
+                            let path = path.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(tr!("打开目录", "Open directory"))
+                                    .icon(IconName::FolderOpen)
+                                    .on_click(move |_, window, cx| {
+                                        Self::open_directory(&path, window, cx)
+                                    }),
+                            );
+                        }
+                        let full_path = full_path.clone();
+                        menu.item(
+                            PopupMenuItem::new(tr!("复制路径", "Copy path"))
+                                .icon(IconName::Copy)
+                                .on_click(move |_, window, cx| {
+                                    Self::copy_project_path(&full_path, window, cx)
+                                }),
+                        )
+                        .separator()
+                        .item(Self::rename_menu_item(view.clone(), path.clone()))
+                    })
+                    .on_open_change(move |value, _, cx| {
+                        open.update(cx, |open, cx| {
+                            *open = *value;
+                            cx.notify();
+                        })
                     }),
             )
     }
 
-    fn render_project_card(
+    /// 最多显示四个工具图标，悬停可查看名称和其余关联工具。
+    fn render_agent_icons(
+        &self,
+        proj: &AggregatedProject,
+        compact: bool,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let limit = if compact { 2 } else { MAX_ROW_AGENT_ICONS };
+        let mut icons = h_flex().flex_none().items_center().gap_1p5();
+        for usage in proj.agents.iter().take(limit) {
+            let agent = usage.agent;
+            icons = icons.child(
+                div()
+                    .id(agent.id())
+                    .child(agent_icon(agent, cx).small())
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(agent.display_name()).build(window, cx)
+                    }),
+            );
+        }
+        if proj.agents.len() > limit {
+            let names = proj.agents[limit..]
+                .iter()
+                .map(|u| u.agent.display_name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            icons = icons.child(
+                div()
+                    .id("more-agents")
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("+{}", proj.agents.len() - limit))
+                    .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx)),
+            );
+        }
+        icons
+    }
+
+    /// 项目行按名称和路径分两行，次要操作预留固定位置，悬停不会挤动文字。
+    fn render_project_row(
         &self,
         proj_idx: usize,
         now_ts: i64,
+        compact: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let proj = &self.report.projects[proj_idx];
         let cached = &self.cached_projects[proj_idx];
         let is_selected = self.selected_project_path.as_ref() == Some(&proj.path);
-        let path_for_select = proj.path.clone();
-        let path_for_rename = proj.path.clone();
-        let path_for_open = proj.path.clone();
-        let path_for_copy = cached.full_path.clone();
-        let proj_name_for_open = cached.name.clone();
+        let path = proj.path.clone();
+        let full_path = cached.full_path.clone();
+        let name = cached.name.clone();
         let time_text = format_relative_time(proj.last_active, now_ts, &cached.fallback_date);
-
-        let mut badges = h_flex()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .items_center()
-            .gap_1p5();
-        for usage in proj.agents.iter().take(MAX_CARD_BADGES) {
-            badges = badges.child(
-                Tag::color(agent_color_name(usage.agent))
-                    .rounded_full()
-                    .flex_none()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(Icon::new(AgentIcon(usage.agent)).xsmall())
-                            .child(usage.agent.short_label()),
-                    ),
-            );
-        }
-        if proj.agents.len() > MAX_CARD_BADGES {
-            let extra = proj.agents.len() - MAX_CARD_BADGES;
-            badges = badges.child(
-                Tag::secondary()
-                    .rounded_full()
-                    .flex_none()
-                    .child(format!("+{extra}")),
-            );
-        }
-
-        let card = v_flex()
-            .id(SharedString::from(format!("project-card-{proj_idx}")))
+        let style = if compact {
+            OpenButtonStyle::Compact
+        } else {
+            OpenButtonStyle::Row
+        };
+        let open = self.render_open_in_split_button("row-open-in", proj, cached, style, cx);
+        let menu = self.render_row_menu(proj, cached, window, cx);
+        let icons = self.render_agent_icons(proj, compact, cx);
+        let timestamp = || {
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_xs()
+                .text_right()
+                .when(!compact, |el| el.w(rems(5.25)))
+                .text_color(cx.theme().muted_foreground)
+                .child(time_text.clone())
+        };
+        let title = h_flex()
             .w_full()
-            .h(rems(6.5))
-            .min_w_0()
-            .overflow_hidden()
-            .justify_between()
-            .px_3p5()
-            .py_2p5()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .cursor_pointer()
-            .bg(if is_selected {
-                cx.theme().list_active
-            } else {
-                cx.theme().group_box
-            })
-            .border_color(if is_selected {
-                cx.theme().list_active_border
-            } else {
-                cx.theme().border
-            })
-            .hover(|s| {
-                if is_selected {
-                    s
-                } else {
-                    s.bg(cx.theme().list_hover)
-                }
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.selected_project_path.as_ref() == Some(&path_for_select) {
-                    this.selected_project_path = None;
-                } else {
-                    this.selected_project_path = Some(path_for_select.clone());
-                }
-                if this.editing_project_path != this.selected_project_path {
-                    this.editing_project_path = None;
-                }
-                cx.notify();
-            }))
+            .items_center()
+            .gap_1()
             .child(
                 h_flex()
+                    .flex_1()
+                    .min_w_0()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_1()
+                    .when(!proj.exists, |row| {
+                        row.child(
+                            Icon::new(LucideIconName::FolderX)
+                                .small()
+                                .text_color(cx.theme().danger),
+                        )
+                    })
                     .child(
-                        h_flex()
-                            .flex_1()
-                            .items_center()
-                            .gap_1p5()
+                        div()
                             .min_w_0()
-                            .child(div().size(px(8.0)).rounded_full().flex_none().bg(
-                                if proj.exists {
-                                    cx.theme().green
-                                } else {
-                                    cx.theme().muted_foreground
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if proj.exists {
-                                        cx.theme().foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .truncate()
-                                    .child(cached.name.clone()),
-                            )
-                            .when_some(
-                                self.render_external_names_dropdown("card", proj, cached),
-                                |row, dropdown| row.child(dropdown),
-                            )
-                            .when(!proj.exists, |row| {
-                                row.child(
-                                    Tag::secondary()
-                                        .rounded_full()
-                                        .child(tr!("目录不存在", "Directory missing")),
-                                )
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if proj.exists {
+                                cx.theme().foreground
+                            } else {
+                                cx.theme().muted_foreground
+                            })
+                            .id("row-project-name")
+                            .truncate()
+                            .child(cached.name.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(name.clone()).build(window, cx)
                             }),
                     )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .when_some(
-                                self.render_open_in_split_button(
-                                    "card-open-in",
-                                    proj,
-                                    cached,
-                                    false,
-                                    cx,
-                                ),
-                                |row, open_in| row.child(open_in),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(time_text),
-                            ),
+                    .when_some(
+                        self.render_external_names_dropdown("row", proj, cached),
+                        |row, dropdown| row.child(dropdown),
                     ),
             )
+            .child(menu)
+            .when_some(open, |row, open| row.child(open))
+            .when(!proj.exists && !compact, |row| {
+                row.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(tr!("路径失效", "Missing path")),
+                )
+            })
+            .when(!compact, |row| row.child(timestamp()));
+
+        let metadata = h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
             .child(
                 div()
+                    .id("project-path")
+                    .flex_1()
+                    .min_w_0()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .truncate()
-                    .child(cached.display_path.clone()),
+                    .text_ellipsis_middle()
+                    .child(cached.display_path.clone())
+                    .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx)),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(badges)
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .flex_none()
-                            .child(
-                                Button::new(SharedString::from(format!("rename-{proj_idx}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(LucideIconName::Pencil)
-                                    .tooltip(tr!("自定义项目名称", "Custom project name"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.begin_rename(path_for_rename.clone(), window, cx);
-                                    })),
-                            )
-                            .when(proj.exists, |actions| {
-                                actions.child(
-                                    Button::new(SharedString::from(format!("open-{proj_idx}")))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::FolderOpen)
-                                        .tooltip(tr!("在文件管理器中打开", "Open in file manager"))
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            match open_in_file_manager(&path_for_open) {
-                                                Ok(()) => {
-                                                    window.push_notification(
-                                                        Notification::success(tr_fmt!(
-                                                            "已打开目录：{}",
-                                                            "Opened directory: {}",
-                                                            proj_name_for_open
-                                                        )),
-                                                        cx,
-                                                    );
-                                                }
-                                                Err(err) => {
-                                                    window.push_notification(
-                                                        Notification::error(tr_fmt!(
-                                                            "打开目录失败：{err}",
-                                                            "Failed to open directory: {err}"
-                                                        )),
-                                                        cx,
-                                                    );
-                                                }
-                                            }
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new(SharedString::from(format!("copy-{proj_idx}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Copy)
-                                    .tooltip(tr!("复制完整路径", "Copy full path"))
-                                    .on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            path_for_copy.to_string(),
-                                        ));
-                                        window.push_notification(
-                                            Notification::success(tr!(
-                                                "已复制项目路径到剪贴板",
-                                                "Project path copied to clipboard"
-                                            )),
-                                            cx,
-                                        );
-                                    }),
-                            ),
-                    ),
-            );
+            .child(icons)
+            .when(compact, |row| row.child(timestamp()));
 
-        div().w_full().pb_2().child(card)
+        v_flex()
+            .id(SharedString::from(format!(
+                "project-row-{}",
+                cached.stable_key
+            )))
+            .group(PROJECT_ROW_GROUP)
+            .w_full()
+            .h(rems(4.0))
+            .min_w_0()
+            .overflow_hidden()
+            .justify_center()
+            .gap_1()
+            .px_4()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.55))
+            .cursor_pointer()
+            .when(is_selected, |row| row.bg(cx.theme().list_active))
+            .when(!is_selected, |row| {
+                row.hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected_project_path = (!is_selected).then(|| path.clone());
+                this.editing_project_path = None;
+                cx.notify();
+            }))
+            .child(title)
+            .child(metadata)
     }
 
-    fn render_project_detail(&self, proj_idx: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 详情标题固定在顶部，路径和工具信息共用一个可滚动区域。
+    fn render_project_detail(
+        &self,
+        proj_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let proj = &self.report.projects[proj_idx];
         let cached = &self.cached_projects[proj_idx];
         let path_for_open = proj.path.clone();
@@ -2020,89 +2056,13 @@ impl ProjectWindow {
         let path_for_reset = proj.path.clone();
         let path_for_hide = proj.path.clone();
         let path_for_copy = cached.full_path.clone();
-        let proj_name = cached.name.clone();
         let is_editing = self.editing_project_path.as_ref() == Some(&proj.path);
         let has_custom_name = proj.custom_name.is_some();
         let show_default_name_hint = proj.name != proj.default_name;
         let default_name_hint = tr_fmt!("目录原名：{}", "Original name: {}", proj.default_name);
 
-        let mut usages = v_flex().w_full().min_w_0().gap_2().px_4().pb_3();
-        for usage in &proj.agents {
-            let session_text = match usage.session_count {
-                Some(n) => tr_fmt!("{n} 次会话", "{n} sessions"),
-                None => tr!("已关联工作区", "Workspace linked").to_string(),
-            };
-            let agent_custom_name = usage
-                .display_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(&proj.default_name))
-                .map(|s| s.to_string());
-
-            usages = usages.child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_1()
-                    .p_2p5()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted.opacity(0.45))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                Tag::color(agent_color_name(usage.agent))
-                                    .rounded_full()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(Icon::new(AgentIcon(usage.agent)).xsmall())
-                                            .child(usage.agent.display_name()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(session_text),
-                            ),
-                    )
-                    .when_some(agent_custom_name, |card, custom_alias| {
-                        card.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().foreground)
-                                .truncate()
-                                .child(tr_fmt!(
-                                    "自定义名称：{custom_alias}",
-                                    "Custom name: {custom_alias}"
-                                )),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .child(tr_fmt!(
-                                "最近活跃：{}",
-                                "Last active: {}",
-                                format_exact_time(usage.last_active)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(tr_fmt!("来源：{}", "Source: {}", usage.source)),
-                    ),
-            );
-        }
+        let usages = self.render_agent_details(proj, cached, window, cx);
+        let view = cx.entity().downgrade();
 
         let header_row = if is_editing {
             h_flex()
@@ -2180,14 +2140,31 @@ impl ProjectWindow {
                         .items_center()
                         .gap_1()
                         .child(
-                            Button::new("btn-edit-custom-name")
+                            Button::new("detail-actions")
                                 .ghost()
                                 .xsmall()
-                                .icon(LucideIconName::Pencil)
-                                .tooltip(tr!("自定义项目名称", "Custom project name"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.begin_rename(path_for_rename.clone(), window, cx);
-                                })),
+                                .icon(LucideIconName::Ellipsis)
+                                .tooltip(tr!("项目操作", "Project actions"))
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                    let hide_view = view.clone();
+                                    let hide = path_for_hide.clone();
+                                    menu.item(Self::rename_menu_item(
+                                        view.clone(),
+                                        path_for_rename.clone(),
+                                    ))
+                                    .separator()
+                                    .item(
+                                        PopupMenuItem::new(tr!("从列表隐藏", "Hide from list"))
+                                            .icon(Icon::new(LucideIconName::EyeOff))
+                                            .on_click(move |_, window, cx| {
+                                                if let Some(panel) = hide_view.upgrade() {
+                                                    panel.update(cx, |this, cx| {
+                                                        this.hide_project(hide.clone(), window, cx)
+                                                    });
+                                                }
+                                            }),
+                                    )
+                                }),
                         )
                         .child(
                             Button::new("btn-close-detail")
@@ -2204,214 +2181,210 @@ impl ProjectWindow {
                 )
         };
 
-        v_flex()
-            .w(px(308.0))
-            .flex_none()
-            .h_full()
-            .min_h_0()
-            .overflow_hidden()
+        let open = self.render_open_in_split_button(
+            "detail-open-in",
+            proj,
+            cached,
+            OpenButtonStyle::Detail,
+            cx,
+        );
+        let info = v_flex()
+            .w_full()
+            .min_w_0()
+            .px_4()
             .gap_3()
-            .pt_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().group_box)
-            .border_1()
-            .border_color(cx.theme().border)
             .child(
                 v_flex()
-                    .w_full()
-                    .gap_3()
-                    .px_4()
-                    .child(header_row)
+                    .gap_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
                     .when(show_default_name_hint, |col| {
+                        col.child(div().truncate().child(default_name_hint))
+                    })
+                    .when(!proj.exists, |col| {
                         col.child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .when(has_custom_name, |row| {
-                                    row.child(
-                                        Tag::secondary()
-                                            .rounded_full()
-                                            .child(tr!("已自定义", "Customized")),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .truncate()
-                                        .child(default_name_hint),
-                                ),
+                            div()
+                                .text_color(cx.theme().danger)
+                                .child(tr!("路径失效", "Missing path")),
                         )
                     })
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(if proj.exists {
-                                Tag::color(ColorName::Green)
-                                    .rounded_full()
-                                    .child(tr!("本地存在", "Exists locally"))
-                            } else {
-                                Tag::secondary()
-                                    .rounded_full()
-                                    .child(tr!("目录已移除", "Directory removed"))
-                            })
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(tr_fmt!(
-                                        "最近：{}",
-                                        "Recent: {}",
-                                        format_exact_time(proj.last_active)
-                                    )),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(tr!("完整路径", "Full path")),
-                            )
-                            .child(
-                                div()
-                                    .p_2()
-                                    .rounded(cx.theme().radius)
-                                    .bg(cx.theme().muted.opacity(0.4))
-                                    .text_xs()
-                                    .text_color(cx.theme().foreground)
-                                    .child(cached.full_path.clone()),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .when_some(
-                                self.render_open_in_split_button(
-                                    "detail-open-in",
-                                    proj,
-                                    cached,
-                                    true,
-                                    cx,
-                                ),
-                                |row, open_in| row.child(open_in),
-                            )
-                            .when(proj.exists, |row| {
-                                row.child(
-                                    Button::new("detail-open-dir")
-                                        .outline()
-                                        .small()
-                                        .icon(IconName::FolderOpen)
-                                        .label(tr!("打开目录", "Open directory"))
-                                        .on_click(move |_, window, cx| match open_in_file_manager(
-                                            &path_for_open,
-                                        ) {
-                                            Ok(()) => {
-                                                window.push_notification(
-                                                    Notification::success(tr_fmt!(
-                                                        "已打开目录：{proj_name}",
-                                                        "Opened directory: {proj_name}"
-                                                    )),
-                                                    cx,
-                                                );
-                                            }
-                                            Err(err) => {
-                                                window.push_notification(
-                                                    Notification::error(tr_fmt!(
-                                                        "打开失败：{err}",
-                                                        "Failed to open: {err}"
-                                                    )),
-                                                    cx,
-                                                );
-                                            }
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new("detail-copy-path")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Copy)
-                                    .label(tr!("复制路径", "Copy path"))
-                                    .on_click(move |_, window, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            path_for_copy.to_string(),
-                                        ));
-                                        window.push_notification(
-                                            Notification::success(tr!(
-                                                "已复制完整路径",
-                                                "Full path copied"
-                                            )),
-                                            cx,
-                                        );
-                                    }),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Icon::new(IconName::Eye)
-                                            .xsmall()
-                                            .text_color(cx.theme().muted_foreground),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().foreground)
-                                            .child(tr!("在项目列表中显示", "Show in project list")),
-                                    ),
-                            )
-                            .child(
-                                Switch::new("detail-hide-switch")
-                                    .small()
-                                    .checked(true)
-                                    .on_change(cx.listener(
-                                        move |this, checked: &bool, window, cx| {
-                                            if !*checked {
-                                                this.hide_project(
-                                                    path_for_hide.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }
-                                        },
-                                    )),
-                            ),
-                    )
-                    .child(Separator::horizontal())
+                    .child(tr_fmt!(
+                        "最近活跃  {}",
+                        "Last active  {}",
+                        format_exact_time(proj.last_active)
+                    )),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
                     .child(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(cx.theme().muted_foreground)
-                            .child(tr_fmt!(
-                                "关联 AI Agent ({})",
-                                "Linked AI Agents ({})",
-                                proj.agents.len()
-                            )),
+                            .child(tr!("完整路径", "Full path")),
+                    )
+                    .child(div().w_full().text_xs().child(cached.full_path.clone())),
+            )
+            .when_some(open, |col, open| col.child(h_flex().child(open)))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .when(proj.exists, |row| {
+                        row.child(
+                            Button::new("detail-open-dir")
+                                .ghost()
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label(tr!("打开目录", "Open directory"))
+                                .on_click(move |_, window, cx| {
+                                    Self::open_directory(&path_for_open, window, cx)
+                                }),
+                        )
+                    })
+                    .child(
+                        Button::new("detail-copy-path")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Copy)
+                            .label(tr!("复制路径", "Copy path"))
+                            .on_click(move |_, window, cx| {
+                                Self::copy_project_path(&path_for_copy, window, cx)
+                            }),
                     ),
             )
+            .child(Separator::horizontal())
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr_fmt!(
+                        "关联工具 · {}",
+                        "Linked tools · {}",
+                        proj.agents.len()
+                    )),
+            );
+
+        v_flex()
+            .w(px(DETAIL_WIDTH))
+            .flex_none()
+            .h_full()
+            .min_h_0()
+            .overflow_hidden()
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(div().flex_none().px_4().pt_4().pb_2().child(header_row))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .overflow_y_scrollbar()
+                    .id(SharedString::from(format!(
+                        "detail-scroll-{}",
+                        cached.stable_key
+                    )))
+                    .child(info)
                     .child(usages),
             )
+    }
+
+    /// 展开状态按项目隔离，切换项目后不会沿用上一个项目的工具详情。
+    fn render_agent_details(
+        &self,
+        proj: &AggregatedProject,
+        cached: &CachedProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let expanded = window.use_keyed_state(
+            SharedString::from(format!("expanded-agent-{}", cached.stable_key)),
+            cx,
+            |_, _| None::<AgentKind>,
+        );
+        let mut list = v_flex().w_full().min_w_0().px_3().pt_1().pb_4();
+        for usage in &proj.agents {
+            let agent = usage.agent;
+            let is_open = *expanded.read(cx) == Some(agent);
+            let state = expanded.clone();
+            let sessions = match usage.session_count {
+                Some(n) => tr_fmt!("{n} 次会话", "{n} sessions"),
+                None => tr!("已关联", "Linked").to_string(),
+            };
+            let toggle = h_flex()
+                .id(agent.id())
+                .w_full()
+                .items_center()
+                .gap_2()
+                .px_1()
+                .py_2()
+                .rounded(cx.theme().radius)
+                .cursor_pointer()
+                .hover(|s| s.bg(cx.theme().list_hover))
+                .child(agent_icon(agent, cx).small())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(agent.display_name()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(sessions),
+                )
+                .child(
+                    Icon::new(if is_open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
+                )
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |current, cx| {
+                        *current = (!is_open).then_some(agent);
+                        cx.notify();
+                    })
+                });
+            list = list.child(toggle);
+            if is_open {
+                let alias = usage
+                    .display_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(&proj.default_name));
+                list = list.child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .pl_7()
+                        .pr_2()
+                        .pb_3()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .when_some(alias, |col, name| {
+                            col.child(tr_fmt!("自定义名称：{name}", "Custom name: {name}"))
+                        })
+                        .child(tr_fmt!(
+                            "最近活跃：{}",
+                            "Last active: {}",
+                            format_exact_time(usage.last_active)
+                        ))
+                        .child(tr_fmt!("来源：{}", "Source: {}", usage.source)),
+                );
+            }
+        }
+        list
     }
 
     fn render_activity_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2656,57 +2629,51 @@ impl ProjectWindow {
             )
     }
 
+    /// 左侧常驻显示内存和扫描状态，右侧显示项目数量与刷新快捷键。
     fn render_status_bar(&self, visible_count: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let left_text = match (self.loading, &self.memory_usage_text) {
-            (true, Some(mem)) => tr_fmt!(
-                "内存 {mem} · 正在扫描本机 AI Agent 项目...",
-                "Memory {mem} · Scanning local AI Agent projects..."
-            ),
-            (true, None) => tr!(
-                "正在扫描本机 AI Agent 项目...",
-                "Scanning local AI Agent projects..."
-            )
-            .to_string(),
-            (false, Some(mem)) => tr_fmt!(
-                "内存 {mem} · 扫描耗时 {} ms",
-                "Memory {mem} · Scan took {} ms",
-                self.report.elapsed_ms
-            ),
-            (false, None) => tr_fmt!("扫描耗时 {} ms", "Scan took {} ms", self.report.elapsed_ms),
+        let total = self.report.projects.len();
+        let elapsed = self.report.elapsed_ms;
+        let scan = if self.loading {
+            tr!("正在扫描…", "Scanning…").to_owned()
+        } else {
+            tr_fmt!("扫描耗时 {elapsed} ms", "Scan took {elapsed} ms")
         };
-
-        let right_text = tr_fmt!(
-            "当前显示 {} / {} 个项目 · ⌘/Ctrl+R 刷新",
-            "Showing {} / {} projects · ⌘/Ctrl+R to refresh",
-            visible_count,
-            self.report.projects.len()
-        );
-
+        let status = match &self.memory_usage_text {
+            Some(mem) => tr_fmt!("内存 {mem} · {scan}", "Memory {mem} · {scan}"),
+            None => scan,
+        };
+        let count = if self.active_view == ActiveView::Activity {
+            tr_fmt!("共 {total} 个项目", "{total} projects")
+        } else {
+            tr_fmt!(
+                "显示 {visible_count} / {total} 个项目",
+                "Showing {visible_count} / {total} projects"
+            )
+        };
+        let refresh = if cfg!(target_os = "macos") {
+            tr!("⌘R 刷新", "⌘R Refresh")
+        } else {
+            tr!("Ctrl+R 刷新", "Ctrl+R Refresh")
+        };
         StatusBar::new()
             .left(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
+                div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().size(px(7.0)).rounded_full().bg(if self.loading {
-                        cx.theme().yellow
-                    } else {
-                        cx.theme().green
-                    }))
-                    .child(left_text),
+                    .child(status),
             )
             .right(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(right_text),
+                    .child(format!("{count} · {refresh}")),
             )
     }
 }
 
 impl Render for ProjectWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 组合主窗口布局，并将实际窗口尺寸传给项目视图。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible_count = self.filtered_indices.len();
 
         let main_content =
@@ -2716,7 +2683,7 @@ impl Render for ProjectWindow {
                 .h_full()
                 .min_h_0()
                 .map(|el| match self.active_view {
-                    ActiveView::Projects => el.child(self.render_projects_view(cx)),
+                    ActiveView::Projects => el.child(self.render_projects_view(window, cx)),
                     ActiveView::Activity => el.child(self.render_activity_view(cx)),
                 });
 
