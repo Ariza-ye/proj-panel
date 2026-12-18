@@ -15,7 +15,6 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarToggleButton,
@@ -25,13 +24,12 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme, ColorName, Disableable, Icon, IconName, IndexPath, Side, Sizable, TitleBar,
-    WindowExt, h_flex, v_flex,
+    ActiveTheme, ColorName, Icon, IconName, Side, Sizable, TitleBar, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Entity, FontWeight, MouseButton, ScrollStrategy,
-    SharedString, StyleRefinement, Subscription, Task, UniformListScrollHandle, WeakEntity, Window,
-    div, prelude::*, px, rems, uniform_list,
+    SharedString, StyleRefinement, Subscription, Task, UniformListScrollHandle, Window, div,
+    prelude::*, px, rems, uniform_list,
 };
 
 #[cfg(target_os = "macos")]
@@ -50,13 +48,13 @@ use crate::model::{AgentKind, AggregatedProject, ScanReport};
 use crate::scanner::ScannerRegistry;
 use crate::scanner::paths::{dedup_key, open_in_file_manager};
 use crate::ui::icons::{AgentIcon, agent_icon, launcher_icon};
+use crate::ui::settings::open_settings_dialog;
 use crate::ui::theme::{
-    agent_accent, agent_color_name, all_themes, apply_theme_from_config, apply_ui_typography,
-    heat_level_color, swatch_color, sync_system_appearance_if_following,
+    agent_accent, agent_color_name, apply_theme_from_config, apply_ui_typography, heat_level_color,
+    sync_system_appearance_if_following,
 };
 use crate::update::{
-    APP_VERSION, GITHUB_RELEASES_URL, ReleaseInfo, UpdateCheckOutcome, UpdateCheckState,
-    check_github_latest_release,
+    APP_VERSION, ReleaseInfo, UpdateCheckOutcome, UpdateCheckState, check_github_latest_release,
 };
 
 const MAX_CARD_BADGES: usize = 5;
@@ -389,49 +387,35 @@ impl ProjectWindow {
         view
     }
 
-    /// 打开设置窗口，并用已安装字体初始化字体选择器。
+    /// 打开设置弹窗。
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let families = cx.text_system().all_font_names();
-        let selected = self
-            .app_config
-            .ui_font_family
-            .as_ref()
-            .and_then(|family| families.iter().position(|name| name == family))
-            .map(IndexPath::new);
-        let font_select = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(families), selected, window, cx).searchable(true)
-        });
-        let parent_entity = cx.entity();
-        let parent = parent_entity.downgrade();
-        let panel = cx.new(|cx| {
-            let font_sub = cx.subscribe_in(
-                &font_select,
-                window,
-                |this: &mut SettingsPanel, _, event, window, cx| {
-                    let SelectEvent::Confirm(family) = event;
-                    this.with_parent(cx, |panel, cx| {
-                        if panel.app_config.ui_font_family != *family {
-                            panel.app_config.ui_font_family = family.clone();
-                            panel.apply_and_save_typography(window, cx);
-                        }
-                    });
-                },
-            );
-            let parent_sub = cx.observe(&parent_entity, |_, _, cx| cx.notify());
-            SettingsPanel {
-                parent,
-                tab: 0,
-                font_select,
-                _subscriptions: vec![font_sub, parent_sub],
-            }
-        });
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(600.0)).child(panel.clone())
-        });
+        open_settings_dialog(
+            cx.entity(),
+            self.app_config.ui_font_family.as_deref(),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn app_config(&self) -> &AppConfig {
+        &self.app_config
+    }
+
+    pub(crate) fn update_state(&self) -> &UpdateCheckState {
+        &self.update_state
+    }
+
+    pub(crate) fn agent_project_count(&self, agent: AgentKind) -> usize {
+        self.report
+            .agent_summaries
+            .iter()
+            .find(|summary| summary.agent == agent)
+            .map(|summary| summary.project_count)
+            .unwrap_or(0)
     }
 
     /// 切换配色主题并保存配置。
-    fn set_theme_name(
+    pub(crate) fn set_theme_name(
         &mut self,
         theme_id: &str,
         window: &mut Window,
@@ -448,7 +432,7 @@ impl ProjectWindow {
     }
 
     /// 切换浅色、深色或跟随系统外观并保存配置。
-    fn set_theme_appearance(
+    pub(crate) fn set_theme_appearance(
         &mut self,
         appearance: ThemeAppearance,
         window: &mut Window,
@@ -463,6 +447,38 @@ impl ProjectWindow {
         cx.notify();
     }
 
+    /// 更新界面基准字号并保存配置。
+    pub(crate) fn set_ui_font_size(
+        &mut self,
+        size: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = size.clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);
+        let next = (clamped != DEFAULT_UI_FONT_SIZE).then_some(clamped);
+        if self.app_config.ui_font_size == next {
+            return;
+        }
+        self.app_config.ui_font_size = next;
+        self.apply_and_save_typography(window, cx);
+        cx.notify();
+    }
+
+    /// 更新界面字体族并保存配置。
+    pub(crate) fn set_ui_font_family(
+        &mut self,
+        family: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app_config.ui_font_family == family {
+            return;
+        }
+        self.app_config.ui_font_family = family;
+        self.apply_and_save_typography(window, cx);
+        cx.notify();
+    }
+
     /// 更新应用界面文字样式并保存用户偏好。
     fn apply_and_save_typography(&self, window: &mut Window, cx: &mut Context<Self>) {
         apply_ui_typography(&self.app_config, cx);
@@ -471,7 +487,12 @@ impl ProjectWindow {
 
     /// 切换 macOS Dock 栏图标的显示状态并保存配置。
     #[cfg(target_os = "macos")]
-    fn set_hide_dock_icon(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_hide_dock_icon(
+        &mut self,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.app_config.hide_dock_icon == hidden {
             return;
         }
@@ -484,7 +505,12 @@ impl ProjectWindow {
     }
 
     /// 切换是否自动检测更新并保存配置。
-    fn set_auto_check_updates(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_auto_check_updates(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.app_config.auto_check_updates == enabled {
             return;
         }
@@ -494,7 +520,7 @@ impl ProjectWindow {
     }
 
     /// 设置自动更新检测频率并保存配置。
-    fn set_update_check_frequency(
+    pub(crate) fn set_update_check_frequency(
         &mut self,
         frequency: UpdateCheckFrequency,
         window: &mut Window,
@@ -509,7 +535,12 @@ impl ProjectWindow {
     }
 
     /// 触发 GitHub Release 更新检测，手动触发时向用户反馈完整结果。
-    fn trigger_update_check(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_update_check(
+        &mut self,
+        manual: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if matches!(self.update_state, UpdateCheckState::Checking) {
             return;
         }
@@ -608,7 +639,12 @@ impl ProjectWindow {
     }
 
     /// 切换并保存界面语言，刷新依赖语言的内容。
-    fn set_language(&mut self, lang: Language, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_language(
+        &mut self,
+        lang: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if i18n::current() == lang && self.app_config.language == lang {
             return;
         }
@@ -856,7 +892,7 @@ impl ProjectWindow {
     }
 
     /// Enables or disables scanning and display of an agent, then rescans.
-    fn set_agent_enabled(
+    pub(crate) fn set_agent_enabled(
         &mut self,
         agent: AgentKind,
         enabled: bool,
@@ -867,6 +903,24 @@ impl ProjectWindow {
             return;
         }
         if !enabled && self.selected_agent == Some(agent) {
+            self.selected_agent = None;
+        }
+        self.save_config_or_notify(window, cx);
+        self.request_refresh(cx);
+        cx.notify();
+    }
+
+    /// 批量启用或禁用全部软件来源并触发重新扫描。
+    pub(crate) fn set_all_agents_enabled(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.app_config.set_all_agents_enabled(enabled) {
+            return;
+        }
+        if !enabled {
             self.selected_agent = None;
         }
         self.save_config_or_notify(window, cx);
@@ -906,8 +960,23 @@ impl ProjectWindow {
     }
 
     /// Removes a project from the hidden list and rescans to bring it back.
-    fn unhide_project(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn unhide_project(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.app_config.unhide_project_key(key) {
+            return;
+        }
+        self.save_config_or_notify(window, cx);
+        self.request_refresh(cx);
+        cx.notify();
+    }
+
+    /// 清空全部隐藏项目并重新扫描以恢复显示。
+    pub(crate) fn unhide_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.app_config.unhide_all_projects() {
             return;
         }
         self.save_config_or_notify(window, cx);
@@ -2633,725 +2702,6 @@ impl ProjectWindow {
                     .text_color(cx.theme().muted_foreground)
                     .child(right_text),
             )
-    }
-}
-
-/// 设置窗口的常规、主题、软件启用、隐藏项目和更新面板。
-struct SettingsPanel {
-    parent: WeakEntity<ProjectWindow>,
-    /// 当前选中的标签页索引。
-    tab: usize,
-    font_select: Entity<SelectState<SearchableVec<String>>>,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl SettingsPanel {
-    /// 渲染语言切换、字号调节、系统字体选择及平台专属常规选项。
-    fn render_general(
-        &self,
-        font_size: u8,
-        #[cfg(target_os = "macos")] hide_dock_icon: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut language_buttons = h_flex().gap_2();
-        for language in Language::ALL {
-            let button = Button::new(SharedString::from(format!("lang-{}", language.index())))
-                .small()
-                .label(language.native_name())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.with_parent(cx, |panel, cx| panel.set_language(language, window, cx));
-                }));
-            language_buttons = language_buttons.child(if language == i18n::current() {
-                button.primary()
-            } else {
-                button.outline()
-            });
-        }
-
-        let mut size_controls = h_flex().gap_2().items_center();
-        for (id, label, description, next_size, disabled) in [
-            (
-                "font-smaller",
-                "−",
-                tr!("缩小文字", "Decrease text size"),
-                font_size - 1,
-                font_size == MIN_UI_FONT_SIZE,
-            ),
-            (
-                "font-larger",
-                "+",
-                tr!("放大文字", "Increase text size"),
-                font_size + 1,
-                font_size == MAX_UI_FONT_SIZE,
-            ),
-            (
-                "font-size-reset",
-                tr!("恢复默认", "Reset"),
-                tr!("恢复默认字号", "Reset text size"),
-                DEFAULT_UI_FONT_SIZE,
-                font_size == DEFAULT_UI_FONT_SIZE,
-            ),
-        ] {
-            size_controls = size_controls.child(
-                Button::new(id)
-                    .outline()
-                    .small()
-                    .label(label)
-                    .accessibility_label(description)
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.with_parent(cx, |panel, cx| {
-                            panel.app_config.ui_font_size =
-                                (next_size != DEFAULT_UI_FONT_SIZE).then_some(next_size);
-                            panel.apply_and_save_typography(window, cx);
-                        });
-                    })),
-            );
-        }
-
-        let font_label = tr!("文字字体", "Font family");
-        let general = v_flex()
-            .w_full()
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(tr!("界面语言", "Interface language"))
-                    .child(language_buttons),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(tr_fmt!("文字大小 · {font_size} px", "Text size · {font_size} px"))
-                    .child(size_controls),
-            )
-            .child(
-                v_flex().gap_2().child(font_label).child(
-                    Select::new(&self.font_select)
-                        .accessibility_label(font_label)
-                        .placeholder(tr!("跟随系统", "System default"))
-                        .search_placeholder(tr!("搜索字体", "Search fonts"))
-                        .cleanable(true)
-                        .w_full(),
-                ),
-            );
-
-        #[cfg(target_os = "macos")]
-        let general = general.child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(tr!("隐藏 Dock 栏图标", "Hide Dock icon"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!(
-                                    "隐藏后仍可通过顶部菜单栏托盘图标打开",
-                                    "Still accessible from the menu bar tray icon"
-                                )),
-                        ),
-                )
-                .child(
-                    Switch::new("switch-hide-dock-icon")
-                        .small()
-                        .checked(hide_dock_icon)
-                        .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                            let checked = *checked;
-                            this.with_parent(cx, |panel, pcx| {
-                                panel.set_hide_dock_icon(checked, window, pcx)
-                            });
-                        })),
-                ),
-        );
-
-        general
-    }
-
-    /// 渲染外观模式（跟随系统/浅色/深色）与双列配色主题选择器。
-    fn render_appearance(
-        &self,
-        active_theme_id: &str,
-        appearance: ThemeAppearance,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
-
-        let mut mode_buttons = h_flex().gap_2();
-        for (idx, mode) in ThemeAppearance::ALL.iter().copied().enumerate() {
-            let label = match mode {
-                ThemeAppearance::System => tr!("跟随系统", "System"),
-                ThemeAppearance::Light => tr!("浅色", "Light"),
-                ThemeAppearance::Dark => tr!("深色", "Dark"),
-            };
-            let button = Button::new(SharedString::from(format!("appearance-mode-{idx}")))
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.with_parent(cx, |panel, pcx| {
-                        panel.set_theme_appearance(mode, window, pcx);
-                    });
-                }));
-            mode_buttons = mode_buttons.child(if mode == appearance {
-                button.primary()
-            } else {
-                button.outline()
-            });
-        }
-
-        let themes = all_themes();
-        let mut grid = v_flex().w_full().gap_1p5();
-        for pair in themes.chunks(2) {
-            let mut row = h_flex().w_full().gap_2();
-            for preset in pair {
-                let is_selected = preset.id.eq_ignore_ascii_case(active_theme_id);
-                let theme_id = preset.id;
-                let dot_color = swatch_color(preset, is_dark);
-
-                row = row.child(
-                    div()
-                        .id(SharedString::from(format!("theme-opt-{}", preset.id)))
-                        .flex_1()
-                        .min_w_0()
-                        .px_2p5()
-                        .py_1p5()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(if is_selected {
-                            cx.theme().list_active_border
-                        } else {
-                            cx.theme().border.opacity(0.6)
-                        })
-                        .bg(if is_selected {
-                            cx.theme().list_active
-                        } else {
-                            cx.theme().group_box
-                        })
-                        .hover(|s| s.bg(cx.theme().list_hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.with_parent(cx, |panel, pcx| {
-                                panel.set_theme_name(theme_id, window, pcx);
-                            });
-                        }))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    h_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .size(px(20.0))
-                                                .rounded(px(6.0))
-                                                .border_1()
-                                                .border_color(cx.theme().border)
-                                                .bg(cx.theme().background)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    div()
-                                                        .size(px(9.0))
-                                                        .rounded(px(999.0))
-                                                        .bg(dot_color),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .font_weight(if is_selected {
-                                                    FontWeight::MEDIUM
-                                                } else {
-                                                    FontWeight::NORMAL
-                                                })
-                                                .text_color(cx.theme().foreground)
-                                                .child(preset.name),
-                                        ),
-                                )
-                                .when(is_selected, |el| {
-                                    el.child(
-                                        Icon::new(IconName::Check)
-                                            .xsmall()
-                                            .text_color(cx.theme().primary),
-                                    )
-                                }),
-                        ),
-                );
-            }
-            if pair.len() == 1 {
-                row = row.child(div().flex_1());
-            }
-            grid = grid.child(row);
-        }
-
-        v_flex()
-            .w_full()
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(tr!("外观模式", "Appearance"))
-                    .child(mode_buttons),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(tr!("配色主题", "Color theme"))
-                    .child(grid),
-            )
-    }
-
-    /// 渲染版本信息、自动更新开关、检测频率和手动检查更新操作。
-    fn render_updates(
-        &self,
-        auto_check_updates: bool,
-        frequency: UpdateCheckFrequency,
-        last_checked_at: Option<i64>,
-        update_state: &UpdateCheckState,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let is_checking = matches!(update_state, UpdateCheckState::Checking);
-        let available_release = match update_state {
-            UpdateCheckState::Available(release) => Some(release.clone()),
-            _ => None,
-        };
-
-        let (status_text, status_color) = match update_state {
-            UpdateCheckState::Idle => (
-                tr!(
-                    "通过 GitHub Releases 检测新版本",
-                    "Checks GitHub Releases for newer versions"
-                )
-                .to_string(),
-                cx.theme().muted_foreground,
-            ),
-            UpdateCheckState::Checking => (
-                tr!(
-                    "正在从 GitHub Releases 检查更新...",
-                    "Checking GitHub Releases for updates..."
-                )
-                .to_string(),
-                cx.theme().muted_foreground,
-            ),
-            UpdateCheckState::UpToDate { .. } => (
-                tr_fmt!(
-                    "当前已是最新版本（{APP_VERSION}）",
-                    "You are on the latest version ({APP_VERSION})"
-                ),
-                cx.theme().green,
-            ),
-            UpdateCheckState::Available(release) => (
-                tr_fmt!(
-                    "发现新版本 {}，请前往 GitHub Release 下载安装",
-                    "New version {} is available on GitHub Releases",
-                    release.tag_name
-                ),
-                cx.theme().primary,
-            ),
-            UpdateCheckState::Failed(err) => (
-                tr_fmt!("检查更新失败：{err}", "Update check failed: {err}"),
-                cx.theme().red,
-            ),
-        };
-
-        let last_checked_text = last_checked_at
-            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-            .map(|dt| {
-                let formatted = dt.with_timezone(&Local).format("%Y-%m-%d %H:%M");
-                tr_fmt!("上次检查：{formatted}", "Last checked: {formatted}")
-            });
-
-        let mut action_row = h_flex().items_center().gap_2().child(
-            Button::new("settings-check-updates")
-                .outline()
-                .small()
-                .icon(IconName::RefreshCw)
-                .loading(is_checking)
-                .disabled(is_checking)
-                .label(tr!("立即检查更新", "Check for updates"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.with_parent(cx, |panel, pcx| {
-                        panel.trigger_update_check(true, window, pcx);
-                    });
-                })),
-        );
-
-        if let Some(release) = available_release {
-            let release_url = release.html_url.clone();
-            action_row = action_row.child(
-                Button::new("settings-open-latest-release")
-                    .primary()
-                    .small()
-                    .icon(LucideIconName::ExternalLink)
-                    .label(tr_fmt!(
-                        "前往 Release 下载 {}",
-                        "Download {} on Release",
-                        release.tag_name
-                    ))
-                    .on_click(move |_, _, cx| {
-                        cx.open_url(&release_url);
-                    }),
-            );
-        } else {
-            action_row = action_row.child(
-                Button::new("settings-open-releases-page")
-                    .ghost()
-                    .small()
-                    .icon(LucideIconName::ExternalLink)
-                    .label(tr!("打开 Releases 页面", "Open Releases page"))
-                    .on_click(|_, _, cx| {
-                        cx.open_url(GITHUB_RELEASES_URL);
-                    }),
-            );
-        }
-
-        let mut frequency_buttons = h_flex().gap_2();
-        for (idx, item) in UpdateCheckFrequency::ALL.iter().copied().enumerate() {
-            let label = match item {
-                UpdateCheckFrequency::OnStartup => tr!("每次启动", "On startup"),
-                UpdateCheckFrequency::Daily => tr!("每天", "Daily"),
-                UpdateCheckFrequency::Weekly => tr!("每周", "Weekly"),
-                UpdateCheckFrequency::Monthly => tr!("每月", "Monthly"),
-            };
-            let button = Button::new(SharedString::from(format!("update-freq-{idx}")))
-                .small()
-                .disabled(!auto_check_updates)
-                .label(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.with_parent(cx, |panel, pcx| {
-                        panel.set_update_check_frequency(item, window, pcx);
-                    });
-                }));
-            frequency_buttons = frequency_buttons.child(if item == frequency {
-                button.primary()
-            } else {
-                button.outline()
-            });
-        }
-
-        v_flex()
-            .w_full()
-            .gap_4()
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_2p5()
-                    .p_3()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().group_box)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(cx.theme().foreground)
-                                            .child(tr!("当前版本", "Current version")),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded(px(4.0))
-                                            .bg(cx.theme().secondary)
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(cx.theme().foreground)
-                                            .child(APP_VERSION),
-                                    ),
-                            )
-                            .when_some(last_checked_text, |el, text| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(text),
-                                )
-                            }),
-                    )
-                    .child(div().text_xs().text_color(status_color).child(status_text))
-                    .child(action_row),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(tr!("自动检查更新", "Automatic update checks"))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(tr!(
-                                        "关闭后不再自动检测，仅可通过上方按钮手动检查",
-                                        "When disabled, updates are only checked manually"
-                                    )),
-                            ),
-                    )
-                    .child(
-                        Switch::new("switch-auto-check-updates")
-                            .small()
-                            .checked(auto_check_updates)
-                            .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                                let checked = *checked;
-                                this.with_parent(cx, |panel, pcx| {
-                                    panel.set_auto_check_updates(checked, window, pcx);
-                                });
-                            })),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(tr!("更新检测频率", "Update check frequency"))
-                    .child(frequency_buttons),
-            )
-    }
-
-    /// 更新主窗口状态并刷新设置面板。
-    fn with_parent(
-        &self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut ProjectWindow, &mut Context<ProjectWindow>),
-    ) {
-        if let Some(parent) = self.parent.upgrade() {
-            parent.update(cx, f);
-        }
-        cx.notify();
-    }
-}
-
-impl Render for SettingsPanel {
-    /// 渲染当前设置标签页，列表正文使用用户设置的字号。
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(parent) = self.parent.upgrade() else {
-            return div().into_any_element();
-        };
-        let (
-            enabled_flags,
-            mut hidden,
-            font_size,
-            hide_dock_icon,
-            active_theme_id,
-            theme_appearance,
-            auto_check_updates,
-            update_check_frequency,
-            last_update_check_at,
-            update_state,
-        ) = {
-            let panel = parent.read(cx);
-            let flags: Vec<(AgentKind, bool)> = AgentKind::ALL
-                .iter()
-                .map(|&agent| (agent, panel.app_config.is_agent_enabled(agent)))
-                .collect();
-            let hidden: Vec<(String, String)> = panel
-                .app_config
-                .hidden_projects
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            (
-                flags,
-                hidden,
-                panel.app_config.effective_ui_font_size(),
-                panel.app_config.hide_dock_icon,
-                panel.app_config.effective_theme_id().to_string(),
-                panel.app_config.theme_appearance,
-                panel.app_config.auto_check_updates,
-                panel.app_config.update_check_frequency,
-                panel.app_config.last_update_check_at,
-                panel.update_state.clone(),
-            )
-        };
-        #[cfg(not(target_os = "macos"))]
-        let _ = hide_dock_icon;
-        hidden.sort_by(|a, b| a.1.cmp(&b.1));
-        let content_font_size = px(f32::from(font_size));
-
-        let mut agent_rows = v_flex().gap_1();
-        for (agent, enabled) in enabled_flags {
-            agent_rows = agent_rows.child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(cx.theme().radius)
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(agent_icon(agent, cx).small())
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if enabled {
-                                        cx.theme().foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(agent.display_name()),
-                            ),
-                    )
-                    .child(
-                        Switch::new(SharedString::from(format!("switch-agent-{}", agent.id())))
-                            .small()
-                            .checked(enabled)
-                            .on_change(cx.listener(move |this, checked: &bool, window, cx| {
-                                let checked = *checked;
-                                this.with_parent(cx, |panel, pcx| {
-                                    panel.set_agent_enabled(agent, checked, window, pcx)
-                                });
-                            })),
-                    ),
-            );
-        }
-
-        let mut hidden_rows = v_flex().gap_1().text_size(content_font_size);
-        if hidden.is_empty() {
-            hidden_rows = hidden_rows.child(
-                div()
-                    .py_2()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr!(
-                        "没有被隐藏的项目。可在项目详情中关闭显示开关来隐藏项目。",
-                        "No hidden projects. Turn off the visibility switch in the project details to hide one."
-                    )),
-            );
-        }
-        let unhide_label = tr!("取消隐藏", "Unhide");
-        for (idx, (key, path)) in hidden.into_iter().enumerate() {
-            hidden_rows = hidden_rows.child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(cx.theme().radius)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(path),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("unhide-{idx}")))
-                            .outline()
-                            .small()
-                            .flex_none()
-                            .min_h(content_font_size * 1.5)
-                            .icon(IconName::Eye)
-                            .accessibility_label(unhide_label)
-                            .child(div().text_size(content_font_size).child(unhide_label))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.with_parent(cx, |panel, pcx| {
-                                    panel.unhide_project(&key, window, pcx)
-                                });
-                            })),
-                    ),
-            );
-        }
-
-        let content = match self.tab {
-            0 => self
-                .render_general(
-                    font_size,
-                    #[cfg(target_os = "macos")]
-                    hide_dock_icon,
-                    cx,
-                )
-                .into_any_element(),
-            1 => self
-                .render_appearance(&active_theme_id, theme_appearance, cx)
-                .into_any_element(),
-            2 => v_flex()
-                .w_full()
-                .gap_2()
-                .text_size(content_font_size)
-                .child(
-                    div()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr!(
-                            "关闭后不扫描，也不在左侧展示",
-                            "Disabled apps are not scanned or shown in the sidebar"
-                        )),
-                )
-                .child(agent_rows)
-                .into_any_element(),
-            3 => hidden_rows.into_any_element(),
-            _ => self
-                .render_updates(
-                    auto_check_updates,
-                    update_check_frequency,
-                    last_update_check_at,
-                    &update_state,
-                    cx,
-                )
-                .into_any_element(),
-        };
-
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(
-                // 右侧预留关闭按钮的位置，避免与 Tab 栏重叠
-                div().w_full().pr_10().child(
-                    TabBar::new("settings-tabs")
-                        .segmented()
-                        .selected_index(self.tab)
-                        .on_click(cx.listener(|this, idx: &usize, _, cx| {
-                            this.tab = *idx;
-                            cx.notify();
-                        }))
-                        .child(Tab::new().label(tr!("常规", "General")))
-                        .child(Tab::new().label(tr!("主题", "Themes")))
-                        .child(Tab::new().label(tr!("软件启用", "Apps")))
-                        .child(Tab::new().label(tr!("隐藏项目", "Hidden projects")))
-                        .child(Tab::new().label(tr!("更新", "Updates"))),
-                ),
-            )
-            .child(
-                div()
-                    .h(px(380.0))
-                    .overflow_y_scrollbar()
-                    .child(div().w_full().min_w_0().pr_2().child(content)),
-            )
-            .into_any_element()
     }
 }
 

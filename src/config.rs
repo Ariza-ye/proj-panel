@@ -221,6 +221,25 @@ impl AppConfig {
         true
     }
 
+    /// 批量启用或禁用全部软件来源，状态有变更时返回 true。
+    pub fn set_all_agents_enabled(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if self.disabled_agents.is_empty() {
+                return false;
+            }
+            self.disabled_agents.clear();
+            true
+        } else {
+            let mut changed = false;
+            for agent in AgentKind::ALL {
+                if self.set_agent_enabled(agent, false) {
+                    changed = true;
+                }
+            }
+            changed
+        }
+    }
+
     /// Returns whether the project path is in the hidden list.
     pub fn is_project_hidden(&self, path: &Path) -> bool {
         let key = dedup_key(&normalize_path(path));
@@ -239,6 +258,15 @@ impl AppConfig {
     /// Removes a project from the hidden list by its deduplication key. Returns true when removed.
     pub fn unhide_project_key(&mut self, key: &str) -> bool {
         self.hidden_projects.remove(key).is_some()
+    }
+
+    /// 清空隐藏项目列表，列表原本非空时返回 true。
+    pub fn unhide_all_projects(&mut self) -> bool {
+        if self.hidden_projects.is_empty() {
+            return false;
+        }
+        self.hidden_projects.clear();
+        true
     }
 
     /// Looks up the custom display name for a project path.
@@ -405,5 +433,27 @@ mod tests {
         assert!(!loaded.auto_check_updates);
         assert_eq!(loaded.update_check_frequency, UpdateCheckFrequency::Weekly);
         assert_eq!(loaded.last_update_check_at, Some(1_700_000_000));
+    }
+
+    #[test]
+    fn toggles_all_agents_and_unhides_all_projects() {
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.set_all_agents_enabled(true));
+        assert!(cfg.set_all_agents_enabled(false));
+        assert!(!cfg.set_all_agents_enabled(false));
+        assert!(
+            AgentKind::ALL
+                .iter()
+                .all(|&agent| !cfg.is_agent_enabled(agent))
+        );
+        assert!(cfg.set_all_agents_enabled(true));
+        assert!(cfg.disabled_agents.is_empty());
+
+        assert!(!cfg.unhide_all_projects());
+        cfg.hide_project(Path::new("/Users/demo/project-1"));
+        cfg.hide_project(Path::new("/Users/demo/project-2"));
+        assert!(cfg.unhide_all_projects());
+        assert!(!cfg.unhide_all_projects());
+        assert!(cfg.hidden_projects.is_empty());
     }
 }

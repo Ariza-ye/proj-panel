@@ -10,7 +10,7 @@ use crate::launcher::LauncherKind;
 use crate::model::AgentKind;
 use crate::ui::theme::agent_accent;
 
-icon_assets!(ExtraLucideAssets, [Pencil, ExternalLink, LogOut]);
+icon_assets!(ExtraLucideAssets, [Pencil, ExternalLink, LogOut, Monitor]);
 
 pub const APP_ICON_GLYPH_ASSET_PATH: &str = "icons/app/app-icon-glyph.svg";
 

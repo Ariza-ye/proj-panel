@@ -911,14 +911,59 @@ pub fn find_theme(id: &str) -> &'static ThemePreset {
         .unwrap_or(&THEME_PRESETS[0])
 }
 
-/// 返回主题色块预览点颜色。
-pub fn swatch_color(preset: &ThemePreset, is_dark: bool) -> Hsla {
-    rgb(if is_dark {
+/// 主题卡片缩略预览所需的核心配色。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemePreviewColors {
+    pub background: Hsla,
+    pub surface: Hsla,
+    pub border: Hsla,
+    pub foreground: Hsla,
+    pub primary: Hsla,
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<Hsla> {
+    let raw = hex.strip_prefix('#')?;
+    if raw.len() != 6 {
+        return None;
+    }
+    let value = u32::from_str_radix(raw, 16).ok()?;
+    Some(rgb(value).into())
+}
+
+/// 返回主题预设在指定明暗模式下的缩略预览配色。
+pub fn preview_colors(preset: &ThemePreset, is_dark: bool) -> ThemePreviewColors {
+    let fallback_primary: Hsla = rgb(if is_dark {
         preset.dark_swatch
     } else {
         preset.light_swatch
     })
-    .into()
+    .into();
+    let palette = if is_dark { preset.dark } else { preset.light };
+    if let Some(palette) = palette {
+        ThemePreviewColors {
+            background: parse_hex_rgb(palette.background).unwrap_or(fallback_primary),
+            surface: parse_hex_rgb(palette.surface).unwrap_or(fallback_primary),
+            border: parse_hex_rgb(palette.border).unwrap_or(fallback_primary),
+            foreground: parse_hex_rgb(palette.foreground).unwrap_or(fallback_primary),
+            primary: parse_hex_rgb(palette.primary).unwrap_or(fallback_primary),
+        }
+    } else if is_dark {
+        ThemePreviewColors {
+            background: rgb(0x18181b).into(),
+            surface: rgb(0x27272a).into(),
+            border: rgb(0x3f3f46).into(),
+            foreground: rgb(0xf4f4f5).into(),
+            primary: fallback_primary,
+        }
+    } else {
+        ThemePreviewColors {
+            background: rgb(0xffffff).into(),
+            surface: rgb(0xf4f4f5).into(),
+            border: rgb(0xe4e4e7).into(),
+            foreground: rgb(0x18181b).into(),
+            primary: fallback_primary,
+        }
+    }
 }
 
 /// 将调色板转换为 GPUI Kit 的 [`ThemeConfig`]。
@@ -949,8 +994,8 @@ fn build_theme_config(name: String, mode: ThemeMode, palette: ThemePalette) -> T
     colors.sidebar = s(palette.chrome);
     colors.sidebar_foreground = s(palette.foreground);
     colors.sidebar_border = s(palette.border);
-    colors.sidebar_accent = s(palette.hover);
-    colors.sidebar_accent_foreground = s(palette.foreground);
+    colors.sidebar_accent = s(palette.active_bg);
+    colors.sidebar_accent_foreground = s(palette.primary);
     colors.sidebar_primary = s(palette.primary);
     colors.sidebar_primary_foreground = s(palette.primary_foreground);
 
@@ -1056,7 +1101,12 @@ pub fn apply_theme_from_config(config: &AppConfig, window: Option<&mut Window>, 
             ThemeMode::Light,
             palette,
         ),
-        None => (**ThemeRegistry::global(cx).default_light_theme()).clone(),
+        None => {
+            let mut cfg = (**ThemeRegistry::global(cx).default_light_theme()).clone();
+            cfg.colors.sidebar_accent = Some(SharedString::from("#3b82f61f"));
+            cfg.colors.sidebar_accent_foreground = Some(SharedString::from("#2563eb"));
+            cfg
+        }
     };
     light_cfg.font_size = Some(size);
     light_cfg.font_family = Some(family.clone());
@@ -1067,7 +1117,12 @@ pub fn apply_theme_from_config(config: &AppConfig, window: Option<&mut Window>, 
             ThemeMode::Dark,
             palette,
         ),
-        None => (**ThemeRegistry::global(cx).default_dark_theme()).clone(),
+        None => {
+            let mut cfg = (**ThemeRegistry::global(cx).default_dark_theme()).clone();
+            cfg.colors.sidebar_accent = Some(SharedString::from("#60a5fa29"));
+            cfg.colors.sidebar_accent_foreground = Some(SharedString::from("#60a5fa"));
+            cfg
+        }
     };
     dark_cfg.font_size = Some(size);
     dark_cfg.font_family = Some(family.clone());
@@ -1231,6 +1286,26 @@ mod tests {
                 "preset {} light and dark backgrounds must differ",
                 preset.name
             );
+            assert_eq!(
+                light_theme.sidebar_accent_foreground, light_theme.primary,
+                "preset {} light sidebar active foreground must match theme primary",
+                preset.name
+            );
+            assert_eq!(
+                dark_theme.sidebar_accent_foreground, dark_theme.primary,
+                "preset {} dark sidebar active foreground must match theme primary",
+                preset.name
+            );
+            assert_eq!(
+                light_theme.sidebar_accent, light_theme.list_active,
+                "preset {} light sidebar active background must match theme active tint",
+                preset.name
+            );
+            assert_eq!(
+                dark_theme.sidebar_accent, dark_theme.list_active,
+                "preset {} dark sidebar active background must match theme active tint",
+                preset.name
+            );
         }
     }
 
@@ -1239,5 +1314,28 @@ mod tests {
         assert_eq!(find_theme("ayu").name, "Ayu");
         assert_eq!(find_theme("FIELDS-OF-THE-SHIRE").name, "Fields of the Shire");
         assert_eq!(find_theme("non-existent").id, DEFAULT_THEME_ID);
+    }
+
+    #[test]
+    fn resolves_distinct_light_and_dark_preview_colors_for_all_presets() {
+        for preset in all_themes() {
+            let light = preview_colors(preset, false);
+            let dark = preview_colors(preset, true);
+            assert_ne!(
+                light.background, dark.background,
+                "preset {} preview backgrounds must differ between light and dark",
+                preset.name
+            );
+            assert_ne!(
+                light.background, light.foreground,
+                "preset {} light background and foreground must differ",
+                preset.name
+            );
+            assert_ne!(
+                dark.background, dark.foreground,
+                "preset {} dark background and foreground must differ",
+                preset.name
+            );
+        }
     }
 }
